@@ -102,9 +102,15 @@ class HsCamera(context: Context) {
             CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
     }
 
+    /** Nudges in flight: tag -> (frames still to complete, completion). */
+    private val nudges = HashMap<Any, Pair<IntArray, kotlinx.coroutines.CompletableDeferred<Unit>>>()
+
     private val callback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             frames++
+            r.tag?.let { tag ->
+                nudges[tag]?.let { (left, done) -> if (--left[0] <= 0) { nudges.remove(tag); done.complete(Unit) } }
+            }
             result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocus = it }
             afState = result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE)
         }
@@ -155,7 +161,7 @@ class HsCamera(context: Context) {
         }
     }
 
-    private fun requests(s: Shot, frameDurationNs: Long): List<CaptureRequest> {
+    private fun requests(s: Shot, frameDurationNs: Long, tag: Any? = null): List<CaptureRequest> {
         val d = device ?: error("camera closed")
         val hs = session ?: error("no session")
         val b = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
@@ -169,6 +175,7 @@ class HsCamera(context: Context) {
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, s.exposureNs)
             set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
             set(CaptureRequest.SENSOR_SENSITIVITY, s.iso)
+            if (tag != null) setTag(tag)
             s.focusDiopters?.let {
                 set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
                 set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
@@ -184,10 +191,23 @@ class HsCamera(context: Context) {
         shot = s
     }
 
-    /** One batch with frames [extraNs] longer, then the repeating burst carries on. */
-    suspend fun nudge(extraNs: Long) = onCamera {
-        val s = shot ?: return@onCamera
-        session!!.captureBurst(requests(s, s.frameDurationsNs[0] + extraNs), callback, handler)
+    /**
+     * One batch with frames [extraNs] longer, then the repeating burst carries on.
+     * Returns once the camera has actually captured those frames: the camera only
+     * slips a burst in between rounds of the repeating pattern, so with a 20-batch
+     * mix that can take most of a second, and checking the picture sooner would see
+     * the band where it was before the nudge.
+     */
+    suspend fun nudge(extraNs: Long) {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        onCamera {
+            val s = shot ?: run { done.complete(Unit); return@onCamera }
+            val tag = Any()
+            val list = requests(s, s.frameDurationsNs[0] + extraNs, tag)
+            nudges[tag] = intArrayOf(list.size) to done
+            session!!.captureBurst(list, callback, handler)
+        }
+        kotlinx.coroutines.withTimeoutOrNull(2500) { done.await() }
     }
 
     fun close() {

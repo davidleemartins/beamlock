@@ -223,7 +223,7 @@ class SyncEngine(
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
-        static.clear()
+        static.clear(); staticAt.clear()
         focus = null
         val half = (t / 2).roundToLong()
         val f0 = (k * t).roundToLong()
@@ -350,7 +350,7 @@ class SyncEngine(
         if (c0.isEmpty()) { say("sync sensitivity: no line visible to measure; using g"); return }
         val stepUs = (30.0 / abs(g)).coerceIn(200.0, 3000.0)
         nudgeUs(stepUs)
-        delay(500)
+        delay(200)
         val c1 = lines(600)
         markStatic(c0, c1, g * stepUs)
         val m0 = c0.filterNot { isStatic(it) }
@@ -378,8 +378,22 @@ class SyncEngine(
 
     /** Positions of features that don't move when nudged (screen edge, bezel glare). */
     private val static = ArrayList<Double>()
+    private val staticAt = ArrayList<Long>()
 
-    private fun isStatic(x: Double) = static.any { abs(it - x) <= 9 }
+    /**
+     * Edge features stay ignored; one in the middle of the screen is only ignored for
+     * 30 s, so a mistake can't hide the real sliver for the rest of a recording.
+     */
+    private fun isStatic(x: Double): Boolean {
+        val scr = screen ?: return static.any { abs(it - x) <= 9 }
+        val edge = (scr.last - scr.first) * 0.12
+        return static.indices.any { i ->
+            abs(static[i] - x) <= 9 &&
+                (static[i] < scr.first + edge || static[i] > scr.last - edge || now() - staticAt[i] < 30_000)
+        }
+    }
+
+    private fun addStatic(x: Double) { static += x; staticAt += now() }
 
     /** Steady lines over [durationMs], including static ones. */
     private suspend fun allLines(durationMs: Long): List<Double> {
@@ -401,7 +415,7 @@ class SyncEngine(
     private fun markStatic(before: List<Double>, after: List<Double>, expectedMovePx: Double) {
         if (abs(expectedMovePx) < 12) return
         for (x in before) if (!isStatic(x) && after.any { abs(it - x) <= 3 }) {
-            static += x
+            addStatic(x)
             say("static feature at %.1f (didn't move with the nudge); ignoring it".format(x))
         }
     }
@@ -418,7 +432,7 @@ class SyncEngine(
             val shift = hideShiftUs(from)
             say("hide: lines $seen, moving %.1f to target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
             nudgeUs(shift)
-            delay(600)
+            delay(250)
             val after = lines(600)
             markStatic(seen, after, gs * shift)
             learn(from, shift, after.filterNot { isStatic(it) })
@@ -459,10 +473,10 @@ class SyncEngine(
         lastVerify = now()
         val smallUs = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
         nudgeUs(smallUs)
-        delay(400)
+        delay(200)
         val after = allLines(400)
         if (after.any { abs(it - x) <= 3 }) {
-            static += x
+            addStatic(x)
             // Undo the test nudge: a further (period - test) brings the sliver back exactly.
             nudgeUs(t / 1000.0 - smallUs)
             say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
@@ -500,7 +514,7 @@ class SyncEngine(
                 val shift = hideShiftUs(from)
                 say("hold: lines $seen, nudge %.0f us".format(shift))
                 nudgeUs(shift)
-                delay(500)
+                delay(250)
                 val after = lines(400)
                 markStatic(seen, after, gs * shift)
                 learn(from, shift, after.filterNot { isStatic(it) })
