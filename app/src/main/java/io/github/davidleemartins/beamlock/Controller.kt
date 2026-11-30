@@ -1,0 +1,259 @@
+package io.github.davidleemartins.beamlock
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.util.Log
+import android.view.TextureView
+import io.github.davidleemartins.beamlock.camera.HsCamera
+import io.github.davidleemartins.beamlock.camera.VideoPipeline
+import io.github.davidleemartins.beamlock.sync.Phase
+import io.github.davidleemartins.beamlock.sync.Presets
+import io.github.davidleemartins.beamlock.sync.SyncEngine
+import io.github.davidleemartins.beamlock.sync.SyncStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** User settings, kept in SharedPreferences. */
+class Prefs(context: Context) {
+    private val p = context.getSharedPreferences("beamlock", Context.MODE_PRIVATE)
+    var alphaSeen: Boolean
+        get() = p.getBoolean("alphaSeen", false)
+        set(v) = p.edit().putBoolean("alphaSeen", v).apply()
+    var hz: Double
+        get() = p.getFloat("hz", Presets.all[0].hz.toFloat()).toDouble()
+        set(v) = p.edit().putFloat("hz", v.toFloat()).apply()
+    var presetName: String
+        get() = p.getString("preset", Presets.all[0].name)!!
+        set(v) = p.edit().putString("preset", v).apply()
+    var halfRate: Boolean
+        get() = p.getBoolean("halfRate", false)
+        set(v) = p.edit().putBoolean("halfRate", v).apply()
+    var muted: Boolean
+        get() = p.getBoolean("muted", false)
+        set(v) = p.edit().putBoolean("muted", v).apply()
+    var manualSlider: Boolean
+        get() = p.getBoolean("manualSlider", false)
+        set(v) = p.edit().putBoolean("manualSlider", v).apply()
+    var photoMode: Boolean
+        get() = p.getBoolean("photoMode", false)
+        set(v) = p.edit().putBoolean("photoMode", v).apply()
+    var wallpaperColors: Boolean
+        get() = p.getBoolean("wallpaperColors", false)
+        set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
+}
+
+data class UiState(
+    val cameraError: String? = null,
+    val cameraReady: Boolean = false,
+    val sync: SyncStatus = SyncStatus(),
+    val recording: Boolean = false,
+    val recordedSeconds: Double = 0.0,
+    val message: String? = null,
+    /** Bumped on every re-lock, for the degauss wobble. */
+    val relocks: Int = 0,
+    /** Bumped on every photo, for the shutter flash. */
+    val photos: Int = 0,
+)
+
+/**
+ * Owns the camera, the encoder and the sync engine for the life of the camera
+ * screen. All public methods are called on the main thread.
+ */
+class Controller(private val context: Context, private val scope: CoroutineScope, val prefs: Prefs) {
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state
+
+    private var camera: HsCamera? = null
+    private var pipeline: VideoPipeline? = null
+    private var engine: SyncEngine? = null
+    private var syncJob: Job? = null
+    private var tickJob: Job? = null
+    private var statusJob: Job? = null
+    private var view: TextureView? = null
+    private var file: Pair<Uri, ParcelFileDescriptor>? = null
+
+    val versionName: String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+    } catch (e: Exception) { "?" }
+
+    /** Device rotation in degrees (0/90/180/270), from an orientation listener. */
+    @Volatile var deviceDegrees = 0
+
+    fun start(textureView: TextureView, texture: SurfaceTexture) {
+        if (camera != null) return
+        view = textureView
+        scope.launch {
+            try {
+                val cam = withContext(Dispatchers.Default) { HsCamera(context) }
+                val pipe = VideoPipeline(cam.size.width, cam.size.height, bitrate = 24_000_000)
+                camera = cam; pipeline = pipe
+                cam.open(texture, pipe.inputSurface)
+                val e = SyncEngine(cam) { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }
+                engine = e
+                _state.update { it.copy(cameraReady = true, cameraError = null) }
+                statusJob = scope.launch { e.status.collect { s -> _state.update { it.copy(sync = s) } } }
+                relock(first = true)
+            } catch (e: Exception) {
+                Log.e("Controller", "start", e)
+                _state.update { it.copy(cameraError = e.message ?: e.toString()) }
+                stop()
+            }
+        }
+    }
+
+    fun relock(first: Boolean = false) {
+        val e = engine ?: return
+        if (_state.value.recording) return
+        syncJob?.cancel()
+        if (!first) _state.update { it.copy(relocks = it.relocks + 1) }
+        syncJob = scope.launch { e.run(prefs.hz, prefs.halfRate) }
+    }
+
+    fun setRate(name: String, hz: Double) {
+        prefs.presetName = name; prefs.hz = hz
+        relock()
+    }
+
+    fun setHalfRate(half: Boolean) {
+        if (prefs.halfRate == half) return
+        prefs.halfRate = half
+        relock()
+    }
+
+    fun moveBand(fraction: Double) = engine?.manualMove(fraction)
+
+    fun toggleRecording() {
+        if (_state.value.recording) stopRecording() else startRecording()
+    }
+
+    private fun startRecording() {
+        val pipe = pipeline ?: return
+        val cam = camera ?: return
+        val sync = _state.value.sync
+        if (sync.phase != Phase.Locked) { say("Wait for the lock first."); return }
+        val period = (sync.periodNs ?: (1e9 / sync.hz)) * (if (prefs.halfRate) 2 else 1)
+        val name = "Beamlock_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Beamlock")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            ?: return say("Couldn't create the video file.")
+        val pfd = resolver.openFileDescriptor(uri, "rw") ?: return say("Couldn't open the video file.")
+        val hint = (cam.sensorOrientation + deviceDegrees) % 360
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                pipe.startRecording(pfd.fileDescriptor, hint, period, !prefs.muted, cam.realtimeTimestamps)
+            }
+            if (err != null) {
+                pfd.close(); resolver.delete(uri, null, null); say(err); return@launch
+            }
+            file = uri to pfd
+            _state.update { it.copy(recording = true, recordedSeconds = 0.0) }
+            tickJob = scope.launch {
+                while (true) { delay(250); _state.update { it.copy(recordedSeconds = pipe.recordedSeconds) } }
+            }
+        }
+    }
+
+    private fun stopRecording() {
+        val pipe = pipeline ?: return
+        val (uri, pfd) = file ?: return
+        file = null
+        tickJob?.cancel()
+        _state.update { it.copy(recording = false) }
+        scope.launch {
+            val frames = withContext(Dispatchers.IO) { pipe.stopRecording() }
+            pfd.close()
+            val resolver = context.contentResolver
+            if (frames > 0) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                say("Saved to Movies/Beamlock")
+            } else {
+                resolver.delete(uri, null, null)
+                say("Nothing was recorded.")
+            }
+        }
+    }
+
+    /**
+     * Save the current frame as a photo. With the band hidden, one frame at the sync
+     * exposure shows the whole screen evenly. For now this is the 1080p preview frame.
+     */
+    fun takePhoto() {
+        val v = view ?: return
+        if (_state.value.sync.phase != Phase.Locked) { say("Wait for the lock first."); return }
+        val bmp = v.getBitmap(1080, 1920) ?: return say("Couldn't grab the picture.")
+        val deg = deviceDegrees
+        _state.update { it.copy(photos = it.photos + 1) }
+        scope.launch(Dispatchers.IO) {
+            val upright = if (deg == 0) bmp else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
+                android.graphics.Matrix().apply { postRotate(deg.toFloat()) }, true).also { bmp.recycle() }
+            val name = "Beamlock_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date()) + ".jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Beamlock")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            val ok = uri != null && try {
+                resolver.openOutputStream(uri)?.use { upright.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) } == true
+            } catch (e: Exception) { false }
+            upright.recycle()
+            if (ok) resolver.update(uri!!, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            else if (uri != null) resolver.delete(uri, null, null)
+            withContext(Dispatchers.Main) { say(if (ok) "Photo saved to Pictures/Beamlock" else "Couldn't save the photo.") }
+        }
+    }
+
+    private fun say(msg: String) = _state.update { it.copy(message = msg) }
+    fun messageShown() = _state.update { it.copy(message = null) }
+
+    /** Release everything (screen closed or app in background). */
+    fun stop() {
+        syncJob?.cancel(); syncJob = null
+        tickJob?.cancel()
+        statusJob?.cancel()
+        engine = null
+        val p = pipeline
+        val f = file
+        file = null
+        pipeline = null
+        camera?.close(); camera = null
+        view = null
+        // Finish any recording and free the encoder off the main thread; the activity's
+        // scope may already be gone.
+        Thread {
+            if (p != null && f != null) {
+                val frames = p.stopRecording()
+                f.second.close()
+                val resolver = context.contentResolver
+                if (frames > 0) resolver.update(f.first, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                else resolver.delete(f.first, null, null)
+            }
+            Thread.sleep(300)
+            p?.release()
+        }.start()
+        _state.update { it.copy(cameraReady = false, recording = false, sync = SyncStatus()) }
+    }
+}

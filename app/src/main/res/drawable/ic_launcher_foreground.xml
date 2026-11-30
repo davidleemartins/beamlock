@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:scaleX="0.66" android:scaleY="0.66" android:translateX="21.0" android:translateY="22.5">
+    <path android:fillColor="#BDB5A4" android:pathData="M23,78h7a2,2 0 0 1 2,2v1a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-1a2,2 0 0 1 2,-2zM70,78h7a2,2 0 0 1 2,2v1a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-1a2,2 0 0 1 2,-2z"/>
+    <path android:fillColor="#ECE6D8" android:pathData="M23,20h54a13,13 0 0 1 13,13v34a13,13 0 0 1 -13,13h-54a13,13 0 0 1 -13,-13v-34a13,13 0 0 1 13,-13z"/>
+    <path android:fillColor="#1A1B1E" android:pathData="M23.5,24.5h39a9,9 0 0 1 9,9v33a9,9 0 0 1 -9,9h-39a9,9 0 0 1 -9,-9v-33a9,9 0 0 1 9,-9z"/>
+    <group>
+      <clip-path android:pathData="M21,28.5Q43,26.5 65,28.5Q68.5,29 68.5,32Q70,50 68.5,68Q68.5,71 65,71.5Q43,73.5 21,71.5Q17.5,71 17.5,68Q16,50 17.5,32Q17.5,29 21,28.5Z"/>
+      <path android:fillColor="#DADADA" android:pathData="M16.00,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#E6D14A" android:pathData="M23.71,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#4FCBE3" android:pathData="M31.43,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#5CC96E" android:pathData="M39.14,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#CC5EC6" android:pathData="M46.86,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#E3584F" android:pathData="M54.57,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#4C5FD8" android:pathData="M62.29,26h7.91v48h-7.91z"/>
+      <path android:fillColor="#80FFFFFF" android:pathData="M16,47.6h54v5h-54z"/>
+      <path android:fillColor="#FFFFFF" android:pathData="M16,48.8h54v2.4h-54z"/>
+    </group>
+    <path android:fillColor="#2A2B2F" android:pathData="M76.1,35a4.4,4.4 0 1 0 8.8,0a4.4,4.4 0 1 0 -8.8,0zM77.3,47.5a3.2,3.2 0 1 0 6.4,0a3.2,3.2 0 1 0 -6.4,0z"/>
+    <path android:fillColor="#BDB5A4" android:pathData="M76.8,57.2h7.4a0.8,0.8 0 0 1 0.8,0.8v0.0a0.8,0.8 0 0 1 -0.8,0.8h-7.4a0.8,0.8 0 0 1 -0.8,-0.8v-0.0a0.8,0.8 0 0 1 0.8,-0.8zM76.8,61.2h7.4a0.8,0.8 0 0 1 0.8,0.8v0.0a0.8,0.8 0 0 1 -0.8,0.8h-7.4a0.8,0.8 0 0 1 -0.8,-0.8v-0.0a0.8,0.8 0 0 1 0.8,-0.8zM76.8,65.2h7.4a0.8,0.8 0 0 1 0.8,0.8v0.0a0.8,0.8 0 0 1 -0.8,0.8h-7.4a0.8,0.8 0 0 1 -0.8,-0.8v-0.0a0.8,0.8 0 0 1 0.8,-0.8zM76.8,69.2h7.4a0.8,0.8 0 0 1 0.8,0.8v0.0a0.8,0.8 0 0 1 -0.8,0.8h-7.4a0.8,0.8 0 0 1 -0.8,-0.8v-0.0a0.8,0.8 0 0 1 0.8,-0.8z"/>
+  </group>
+</vector>

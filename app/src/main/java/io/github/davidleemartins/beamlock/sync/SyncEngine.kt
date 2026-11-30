@@ -1,0 +1,314 @@
+package io.github.davidleemartins.beamlock.sync
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Log
+import io.github.davidleemartins.beamlock.camera.HsCamera
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+enum class Phase { Starting, Brightness, FindingScreen, MeasuringDrift, MatchingTiming, Hiding, Locked, Failed }
+
+data class SyncStatus(
+    val phase: Phase = Phase.Starting,
+    /** 0-1 through calibration. */
+    val progress: Float = 0f,
+    val hz: Double = 0.0,
+    val driftPxPerSec: Double? = null,
+    val mix: String? = null,
+    val bandVisible: Boolean = false,
+    val error: String? = null,
+    /** The CRT's real refresh period by the phone's clock, once measured. */
+    val periodNs: Double? = null,
+)
+
+/**
+ * Finds the CRT's timing with the band itself as the reference, then hides the
+ * leftover sliver and keeps it hidden. The method crt-probe 0.10 proved:
+ *
+ *  1. Auto brightness at half-refresh exposure (sharp band edges).
+ *  2. Sweep: run off-speed so the band crosses the screen; lit rows = the screen.
+ *  3. Two-point: drift at f0 and f0 + 20 µs gives sensitivity g and the zero-drift
+ *     frame duration f*.
+ *  4. Mix two of the camera's frame-duration steps around f* in a 20-batch
+ *     pattern, biased so the small remaining drift is the kind that LONGER frames
+ *     correct (at the sync exposure the camera can't make frames shorter).
+ *  5. Switch to the sync exposure (one refresh minus 300 µs): the picture becomes
+ *     even except for a thin sliver. Nudge it into the part of the band's cycle
+ *     that never shows on screen.
+ *  6. Hold: correct the known drift every 5 s and re-hide if the sliver shows.
+ */
+class SyncEngine(
+    private val camera: HsCamera,
+    /** Grab the current preview (main thread). */
+    private val grab: () -> Bitmap?,
+) {
+    private val _status = MutableStateFlow(SyncStatus())
+    val status: StateFlow<SyncStatus> = _status
+
+    private val log = "SyncEngine"
+    private var t = 0.0           // refresh period, ns
+    private var k = 1             // refreshes per camera frame
+    private var axis = 0
+    private var region: IntRange? = null
+    private var g = 0.0           // px per µs of phase
+    private var pattern: List<Long> = emptyList()
+    private var exposure = 0L
+    private var iso = 400
+    private var awbLock = false
+    private var holdDrift = 0.0
+    @Volatile private var pendingManualUs = 0.0
+
+    class Failure(message: String) : Exception(message)
+
+    private fun set(phase: Phase, progress: Float) = _status.update { it.copy(phase = phase, progress = progress) }
+
+    /** Calibrate, hide, then hold until cancelled. */
+    suspend fun run(hz: Double, halfRate: Boolean) {
+        _status.value = SyncStatus(hz = hz)
+        try {
+            calibrate(hz, halfRate)
+            hold()
+        } catch (e: Failure) {
+            _status.update { it.copy(phase = Phase.Failed, error = e.message) }
+        }
+    }
+
+    /** Move the band by a fraction of its cycle (manual slider); only ever lengthens frames. */
+    fun manualMove(fraction: Double) { pendingManualUs += fraction * t / 1000.0 }
+
+    private suspend fun apply(fds: List<Long>, exp: Long = exposure) {
+        pattern = fds; exposure = exp
+        try {
+            camera.repeat(HsCamera.Shot(fds, exp, iso, awbLock))
+        } catch (e: Exception) {
+            throw Failure("The camera stopped responding (${e.message}).")
+        }
+    }
+
+    private suspend fun nudgeUs(phaseShiftUs: Double) {
+        // One nudge stretches both frames of a 2-frame batch.
+        val perFrame = (phaseShiftUs * 1000 / 2).roundToLong()
+        if (perFrame <= 0) return
+        try { camera.nudge(perFrame) } catch (e: Exception) { Log.w(log, "nudge", e) }
+    }
+
+    private fun now() = SystemClock.uptimeMillis()
+
+    private suspend fun frames(durationMs: Long, each: (Bitmap) -> Unit) {
+        val end = now() + durationMs
+        while (now() < end) {
+            val b = grab()
+            if (b != null) { each(b); b.recycle() }
+            delay(50)
+        }
+    }
+
+    private suspend fun sample(durationMs: Long): List<BandTracker.Sample> {
+        val out = ArrayList<BandTracker.Sample>()
+        val start = now()
+        var pf = Double.NaN; var pr = Double.NaN
+        frames(durationMs) { b ->
+            val e = BandTracker.findEdges(Profiles.profile(b, axis), pf, pr, region = region, span = 6, smoothRadius = 3)
+            pf = e.falling; pr = e.rising
+            out += BandTracker.Sample(now() - start, e)
+        }
+        return out
+    }
+
+    private suspend fun measure(durationMs: Long): BandTracker.Slope =
+        BandTracker.slope(sample(durationMs))
+            ?: throw Failure("Lost track of the band. Keep the whole CRT screen in view, with a bright picture.")
+
+    private suspend fun calibrate(hz: Double, halfRate: Boolean) {
+        t = 1e9 / hz
+        k = if (halfRate) 2 else 1
+        val half = (t / 2).roundToLong()
+        val f0 = (k * t).roundToLong()
+        val fps = 1e9 / (k * t)
+        iso = 400.coerceIn(camera.isoRange)
+        awbLock = false
+
+        set(Phase.Starting, 0.02f)
+        apply(listOf(f0), half)
+        delay(1200)
+
+        // 1. Brightness.
+        set(Phase.Brightness, 0.06f)
+        repeat(6) {
+            var bright = Double.NaN
+            frames(150) { b -> bright = SyncMath.percentile(Profiles.luma(b), 0.99) }
+            if (bright.isNaN()) return@repeat
+            val next = SyncMath.nextIso(iso, bright, 110.0, camera.isoRange)
+            if (abs(next - iso) <= iso * 0.15) return@repeat
+            iso = next
+            apply(listOf(f0), half)
+            delay(250)
+        }
+        awbLock = true
+        apply(listOf(f0), half)
+
+        // 2. Sweep to find the screen.
+        set(Phase.FindingScreen, 0.12f)
+        apply(listOf(f0 + 100_000), half)
+        delay(300)
+        var maxR: FloatArray? = null; var minR: FloatArray? = null
+        var maxC: FloatArray? = null; var minC: FloatArray? = null
+        fun upd(a: FloatArray?, p: FloatArray, hi: Boolean) =
+            if (a == null) p.copyOf() else FloatArray(p.size) { if (hi) maxOf(a[it], p[it]) else minOf(a[it], p[it]) }
+        frames(2000) { b ->
+            val r = Profiles.profile(b, 0); val c = Profiles.profile(b, 1)
+            maxR = upd(maxR, r, true); minR = upd(minR, r, false)
+            maxC = upd(maxC, c, true); minC = upd(minC, c, false)
+        }
+        val mr = maxR; val nr = minR; val mc = maxC; val nc = minC
+        if (mr == null || nr == null || mc == null || nc == null) throw Failure("No camera picture.")
+        val vR = mr.indices.map { (mr[it] - nr[it]).toDouble() }.average()
+        val vC = mc.indices.map { (mc[it] - nc[it]).toDouble() }.average()
+        axis = if (vR >= vC) 0 else 1
+        region = BandTracker.screenRegion(if (axis == 0) mr else mc)
+            ?: throw Failure("Couldn't find the CRT screen. It should be bright and fill a good part of the picture.")
+
+        // 3. Two-point drift measurement.
+        set(Phase.MeasuringDrift, 0.22f)
+        val delta = 20_000L
+        apply(listOf(f0), half); delay(400)
+        val s0 = measure(2500).pxPerSec
+        set(Phase.MeasuringDrift, 0.32f)
+        apply(listOf(f0 + delta), half); delay(400)
+        val s1 = measure(2500).pxPerSec
+        if (abs(s1 - s0) < 8.0) throw Failure("The band didn't respond to timing changes. Check the refresh rate and that the whole screen is in view.")
+        g = BandTracker.pxPerMicrosecond(s0, s1, delta, fps)
+        val fStar = BandTracker.zeroDriftFrameDuration(f0, s0, delta, s1)
+        if (!fStar.isFinite() || abs(fStar - f0) > 300_000) throw Failure("The measured timing doesn't fit ${Presets.label(hz)}. Check the refresh rate.")
+        _status.update { it.copy(periodNs = fStar / k, hz = 1e9 * k / fStar) }
+
+        // 4. Mix two camera steps around f*, biased so lengthening corrects what's left.
+        set(Phase.MatchingTiming, 0.42f)
+        val want = SyncMath.desiredDriftSign(g)
+        val n = 20
+        var mixed: List<Long>? = null
+        var sA = 0.0; var sB = 0.0; var fA = 0L; var fB = 0L
+        for ((i, off) in listOf(6_000L, 12_000L, 24_000L).withIndex()) {
+            fA = (fStar - off).roundToLong(); fB = (fStar + off).roundToLong()
+            set(Phase.MatchingTiming, 0.42f + i * 0.04f)
+            apply(listOf(fA), half); delay(400); sA = measure(2000).pxPerSec
+            apply(listOf(fB), half); delay(400); sB = measure(2000).pxPerSec
+            if (sA * sB < 0) { mixed = listOf(); break }
+        }
+        if (mixed == null) throw Failure("Couldn't find camera timings on both sides of the CRT's rate.")
+        var count = SyncMath.mixCount(sA, sB, n, want * 0.6)
+        var drift = 0.0
+        for (attempt in 0..2) {
+            val fds = BandTracker.spread(count, n).map { if (it) fB else fA }
+            set(Phase.MatchingTiming, 0.56f + attempt * 0.04f)
+            apply(fds, half); delay(500)
+            drift = measure(3000).pxPerSec
+            pattern = fds
+            _status.update { it.copy(driftPxPerSec = drift, mix = "$count/$n") }
+            if (drift * want >= 0 || abs(drift) < 0.25) break
+            count = (count + SyncMath.mixStep(sA, sB, want)).coerceIn(0, n)
+        }
+        holdDrift = drift
+        val avg = pattern.average()
+        _status.update { it.copy(periodNs = avg / k) }
+
+        // 5. Sync exposure, then hide the sliver.
+        set(Phase.Hiding, 0.70f)
+        val full = (t - 300_000).roundToLong()
+        iso = (iso * half.toDouble() / full).roundToInt().coerceIn(camera.isoRange)
+        apply(pattern, full)
+        delay(700)
+        hide(attempts = 4)
+    }
+
+    private fun hiddenTarget(): Double {
+        val reg = region!!
+        val cycle = abs(g) * t / 1000.0
+        val hidden = cycle - (reg.last - reg.first)
+        return reg.last + hidden / 2
+    }
+
+    private suspend fun dips(durationMs: Long): List<Double> {
+        val out = ArrayList<Double>()
+        frames(durationMs) { b -> out += BandTracker.findDip(Profiles.profile(b, axis), region!!) }
+        return out.filter { it.isFinite() }
+    }
+
+    /** Nudge the sliver into the hidden part of its cycle. */
+    private suspend fun hide(attempts: Int) {
+        var seen = dips(800)
+        var tries = 0
+        while (seen.size >= 2) {
+            if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try Re-lock, or check the refresh rate.")
+            var shift = BandTracker.parkShiftUs(seen.average(), hiddenTarget(), g, t / 1000.0)
+            if (shift < 0) shift += t / 1000.0 // only lengthen; a full period round ends in the same place
+            nudgeUs(shift)
+            delay(600)
+            seen = dips(600)
+        }
+        _status.update { it.copy(phase = Phase.Locked, progress = 1f, bandVisible = false) }
+    }
+
+    /** Keep the sliver hidden until cancelled. */
+    private suspend fun hold() {
+        var lastCorrection = now()
+        while (true) {
+            val manual = pendingManualUs
+            if (manual != 0.0) {
+                pendingManualUs = 0.0
+                var s = manual
+                while (s < 0) s += t / 1000.0
+                nudgeUs(s)
+                delay(300)
+            }
+            if (now() - lastCorrection >= 5000) {
+                val secs = (now() - lastCorrection) / 1000.0
+                lastCorrection = now()
+                val shift = -holdDrift * secs / g
+                if (shift > 0) nudgeUs(shift)
+            }
+            val seen = dips(300)
+            val visible = seen.size >= 2
+            _status.update { it.copy(bandVisible = visible) }
+            if (visible) {
+                var shift = BandTracker.parkShiftUs(seen.average(), hiddenTarget(), g, t / 1000.0)
+                if (shift < 0) shift += t / 1000.0
+                nudgeUs(shift)
+                delay(500)
+            } else delay(450)
+        }
+    }
+}
+
+/** Brightness profiles of a preview bitmap. */
+object Profiles {
+    private fun lum(c: Int) = 0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)
+
+    /** axis 0: one value per row (middle 30% of columns); axis 1: per column. */
+    fun profile(bmp: Bitmap, axis: Int): FloatArray {
+        val w = bmp.width; val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        return if (axis == 0) {
+            val x0 = (w * 0.35).toInt(); val x1 = (w * 0.65).toInt()
+            FloatArray(h) { y -> var s = 0f; var n = 0; var x = x0; while (x < x1) { s += lum(px[y * w + x]); n++; x += 2 }; s / n }
+        } else {
+            val y0 = (h * 0.35).toInt(); val y1 = (h * 0.65).toInt()
+            FloatArray(w) { x -> var s = 0f; var n = 0; var y = y0; while (y < y1) { s += lum(px[y * w + x]); n++; y += 2 }; s / n }
+        }
+    }
+
+    /** Luma of every 4th pixel. */
+    fun luma(bmp: Bitmap): FloatArray {
+        val w = bmp.width; val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        return FloatArray(px.size / 4) { lum(px[it * 4]) }
+    }
+}

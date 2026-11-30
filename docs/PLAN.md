@@ -85,6 +85,7 @@ Each milestone ends with an installable pre-release.
 - Camera engine: high-speed 60 fps sync (and 30 fps k=2) plus normal ≤30 fps mode.
 - Automatic brightness; automatic calibrate → hide → hold.
 - Recording: MediaCodec with correct timestamps, mic audio (mute toggle), saved to Movies/Beamlock.
+- Photo/Video switch (like CRT Sync Camera). Photos are the locked 1080p frame for now, saved to Pictures/Beamlock.
 - **Done when:** a 2-minute 60 fps recording of a 60.1 Hz CRT has no visible band after the first
   second, on each of the test displays (consumer TV, PVM, VGA monitor) where a source is available.
 
