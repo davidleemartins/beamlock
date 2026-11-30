@@ -94,6 +94,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -217,6 +219,18 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)) {
                 Viewfinder(controller, locked, state.relocks, state.cameraReady, state.photos)
+                // Touch and hold anywhere on the picture: focus once, then lock focus.
+                var ring by remember { mutableStateOf<Offset?>(null) }
+                Box(Modifier.fillMaxSize().pointerInput(locked) {
+                    detectTapGestures(onLongPress = { p -> if (locked) { ring = p; controller.refocus() } })
+                })
+                ring?.let { p ->
+                    LaunchedEffect(p) { kotlinx.coroutines.delay(1600); ring = null }
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(Color.White, 36.dp.toPx(), p, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                        drawCircle(Bars.yellow, 4.dp.toPx(), p)
+                    }
+                }
                 IconButton(openSettings, Modifier.align(Alignment.TopStart).padding(12.dp),
                     colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
                     Icon(Icons.Filled.Settings, "Settings")
@@ -234,6 +248,13 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                     when {
                         state.cameraError != null -> ErrorPanel(state.cameraError!!, null)
                         sync.phase == Phase.Failed -> ErrorPanel(sync.error ?: "Couldn't lock.") { controller.relock() }
+                        sync.phase == Phase.Searching && state.cameraReady -> Column(Modifier.clip(RoundedCornerShape(24.dp))
+                            .background(Bars.scrim).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Point at your CRT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                            Text("Beamlock starts locking when it sees a CRT screen. A bright, plain picture works best.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Button({ controller.lockNow() }) { Text("Lock now") }
+                        }
                         !locked && !state.recording && state.cameraReady -> Box(Modifier.clip(RoundedCornerShape(24.dp))
                             .background(Bars.scrim).padding(16.dp)) {
                             CalibratingPanel(sync.phase, sync.progress, sync.driftPxPerSec, sync.mix)
@@ -241,19 +262,12 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                         locked || state.recording -> BandChip(sync.bandVisible)
                     }
                 }
-                var showSoften by remember { mutableStateOf(false) }
-                if (locked || state.recording) TextButton({ showSoften = !showSoften }, Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    colors = ButtonDefaults.textButtonColors(containerColor = if (showSoften) MaterialTheme.colorScheme.secondaryContainer else Bars.scrim,
-                        contentColor = MaterialTheme.colorScheme.onSurface)) { Text("Moiré") }
-                if (showSoften && (locked || state.recording)) {
-                    var soften by remember { mutableFloatStateOf(prefs.soften) }
-                    Column(Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).width(260.dp)
-                        .clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(if (soften <= 0.01f) "Moiré reduction: off (sharp)" else "Moiré reduction: soften focus ${(soften * 100).roundToInt()}%",
-                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Slider(soften, { soften = it }, onValueChangeFinished = { controller.setSoften(if (soften < 0.03f) 0f else soften) })
-                    }
-                }
+                var showFocus by remember { mutableStateOf(false) }
+                if (locked || state.recording) TextButton({ showFocus = !showFocus }, Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    colors = ButtonDefaults.textButtonColors(containerColor = if (showFocus) MaterialTheme.colorScheme.secondaryContainer else Bars.scrim,
+                        contentColor = MaterialTheme.colorScheme.onSurface)) { Text("Focus") }
+                if (showFocus && (locked || state.recording)) FocusPanel(controller, state.focusDiopters, state.minFocusDiopters,
+                    Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp))
                 if (locked || state.recording) Text(
                     if (photoMode) "Photo · 1080p" else "1080p · ${fpsLabel(hz, halfRate)}",
                     Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(Bars.scrim)
@@ -418,6 +432,9 @@ private fun StatusPill(recording: Boolean, seconds: Double, phase: Phase, hz: Do
                         Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = fg)
                         Text("Not locked", color = fg, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
+                    phase == Phase.Searching -> {
+                        Text("Looking for a CRT", color = fg, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
                     else -> {
                         LoadingIndicator(Modifier.size(22.dp), color = fg)
                         Text("Locking…", color = fg, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -453,6 +470,32 @@ private fun RecordButton(recording: Boolean, enabled: Boolean, onClick: () -> Un
         .clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(88.dp).rotate(if (recording) angle else 0f).clip(cookie).background(MaterialTheme.colorScheme.primary))
         Box(Modifier.size(innerSize).clip(RoundedCornerShape(inner)).background(Bars.record))
+    }
+}
+
+/** Manual focus (with autofocus-once) and moiré softening; changes apply without breaking the lock. */
+@Composable
+private fun FocusPanel(controller: Controller, focus: Float?, minFocus: Float, modifier: Modifier) {
+    val prefs = controller.prefs
+    var soften by remember { mutableFloatStateOf(prefs.soften) }
+    // Slider position s maps to s² x the nearest focus, so far distances (where a CRT is) get most of the travel.
+    var pos by remember(focus, minFocus) {
+        mutableFloatStateOf(if (focus == null || minFocus <= 0f) 0f else kotlin.math.sqrt((focus / minFocus).coerceIn(0f, 1f)))
+    }
+    fun label(d: Float) = if (d < 0.05f) "∞" else if (1 / d >= 1) "%.1f m".format(1 / d) else "%.0f cm".format(100 / d)
+    Column(modifier.width(280.dp).clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (minFocus > 0f) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Focus ${label(pos * pos * minFocus)}", Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ controller.refocus() }) { Text("Auto") }
+            }
+            Slider(pos, { pos = it }, onValueChangeFinished = { controller.setManualFocus(pos * pos * minFocus) })
+        } else Text("This camera has a fixed focus.", fontSize = 13.sp)
+        Text(if (soften <= 0.01f) "Moiré reduction: off" else "Moiré reduction: ${(soften * 100).roundToInt()}%",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(soften, { soften = it }, onValueChangeFinished = { controller.setSoften(if (soften < 0.03f) 0f else soften) })
+        Text("Tip: touch and hold the picture to focus again.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

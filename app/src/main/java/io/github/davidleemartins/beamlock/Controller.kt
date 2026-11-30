@@ -72,6 +72,9 @@ data class UiState(
     val relocks: Int = 0,
     /** Bumped on every photo, for the shutter flash. */
     val photos: Int = 0,
+    /** Locked focus (diopters, before softening) and the nearest the lens can focus. */
+    val focusDiopters: Float? = null,
+    val minFocusDiopters: Float = 0f,
 )
 
 /**
@@ -128,20 +131,27 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         }
     }
 
+    /**
+     * Start locking. On first start Beamlock waits until it sees a CRT; a re-lock or a
+     * rate change starts straight away (you're pointing at the screen).
+     */
     fun relock(first: Boolean = false) {
         val e = engine ?: return
         if (_state.value.recording) return
         syncJob?.cancel()
         if (!first) _state.update { it.copy(relocks = it.relocks + 1) }
-        log("lock: ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}")
+        log("lock: ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}, wait for CRT $first")
         syncJob = scope.launch {
-            // run() only returns if locking failed; try a couple more times on our own.
-            for (attempt in 1..3) {
-                e.run(prefs.hz, prefs.halfRate)
-                if (attempt < 3) { say("Couldn't lock (${e.status.value.error}). Trying again…"); delay(2000) }
-            }
+            // run() only returns if locking failed; try once more on our own, then wait for the user.
+            e.run(prefs.hz, prefs.halfRate, waitForCrt = first)
+            say("Couldn't lock (${e.status.value.error}). Trying again…")
+            delay(2000)
+            e.run(prefs.hz, prefs.halfRate, waitForCrt = false)
         }
     }
+
+    /** Skip waiting for a CRT. */
+    fun lockNow() = engine?.lockNow()
 
     fun setRate(name: String, hz: Double) {
         prefs.presetName = name; prefs.hz = hz
@@ -164,11 +174,32 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         if (_state.value.sync.phase == Phase.Locked) applySoften()
     }
 
+    /** Run autofocus once (about 1.5 s), then lock focus there. */
+    fun refocus() {
+        val e = engine ?: return
+        val cam = camera ?: return
+        scope.launch {
+            e.setFocus(null)
+            say("Focusing…")
+            delay(1500)
+            baseFocus = cam.lastFocus
+            applySoften()
+            say("Focus locked")
+        }
+    }
+
+    /** Manual focus in diopters (0 = infinity). */
+    fun setManualFocus(diopters: Float) {
+        baseFocus = diopters
+        applySoften()
+    }
+
     private fun applySoften() {
         val e = engine ?: return
         val cam = camera ?: return
         val v = prefs.soften
         val base = baseFocus ?: cam.lastFocus
+        _state.update { it.copy(focusDiopters = base, minFocusDiopters = cam.minFocusDiopters) }
         val target = when {
             base == null || cam.minFocusDiopters <= 0f -> null       // no manual focus: leave autofocus
             else -> (base + v * 1.0f).coerceAtMost(cam.minFocusDiopters) // locked, softened up to 1 diopter nearer

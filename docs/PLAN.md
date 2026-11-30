@@ -89,6 +89,14 @@ Each milestone ends with an installable pre-release.
 - **Done when:** a 2-minute 60 fps recording of a 60.1 Hz CRT has no visible band after the first
   second, on each of the test displays (consumer TV, PVM, VGA monitor) where a source is available.
 
+Progress (2026-11-29, Fairphone 6, Toshiba TV, MiSTer NES core at 60.10 Hz):
+- 0.1: portrait made the sliver diagonal; colored sliver missed. → landscape only, color-aware detection.
+- 0.3/0.4: screen edge mistaken for the sliver. → several lines per frame, static features ignored,
+  test nudge before hiding.
+- 0.4.1: 87 s recording, 60 s on white then the 240p Test Suite: no band in any checked frame, no
+  corrections needed after recording started.
+- Still to do: 2-minute run; PVM and VGA monitor (first test above ~60 Hz).
+
 ### M2 – Other phones
 - First-run setup test: hardware level, manual control, normal-mode timing, high-speed modes (including
   empty-frame check), nudge behaviour. Stores a capability profile and enables only passing modes.

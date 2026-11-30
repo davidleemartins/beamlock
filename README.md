@@ -20,7 +20,7 @@ keeps it there while you record.
 
 | | |
 | --- | --- |
-| Stage | Alpha 0.1, first usable build, untested on hardware so far (see the [plan](docs/PLAN.md)) |
+| Stage | Alpha: band-free recordings on one phone and one TV so far (see the [plan](docs/PLAN.md)) |
 | Download | [beamlock.apk](https://github.com/davidleemartins/beamlock/releases/download/latest/beamlock.apk) (newest alpha, install with `adb install -r beamlock.apk`) |
 | Tested phones | 1 (Fairphone 6) |
 | Releases | GitHub pre-releases first, F-Droid later, Google Play possibly after that |

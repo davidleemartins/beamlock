@@ -12,7 +12,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-enum class Phase { Starting, Brightness, FindingScreen, MeasuringDrift, MatchingTiming, Hiding, Locked, Failed }
+enum class Phase { Searching, Starting, Brightness, FindingScreen, MeasuringDrift, MatchingTiming, Hiding, Locked, Failed }
 
 data class SyncStatus(
     val phase: Phase = Phase.Starting,
@@ -76,14 +76,82 @@ class SyncEngine(
     private fun set(phase: Phase, progress: Float) = _status.update { it.copy(phase = phase, progress = progress) }
 
     /** Calibrate, hide, then hold until cancelled. */
-    suspend fun run(hz: Double, halfRate: Boolean) {
-        _status.value = SyncStatus(hz = hz)
+    suspend fun run(hz: Double, halfRate: Boolean, waitForCrt: Boolean) {
+        _status.value = SyncStatus(hz = hz, phase = if (waitForCrt) Phase.Searching else Phase.Starting)
         try {
+            if (waitForCrt) search(hz, halfRate)
             calibrate(hz, halfRate)
             hold()
         } catch (e: Failure) {
             _status.update { it.copy(phase = Phase.Failed, error = e.message) }
         }
+    }
+
+    @Volatile private var skipSearch = false
+
+    /** Stop waiting for a CRT and start locking now. */
+    fun lockNow() { skipSearch = true }
+
+    /** Sweep profiles (max and min per row/column over [ms]), both axes. */
+    private suspend fun sweepProfiles(ms: Long): List<Pair<FloatArray, FloatArray>>? {
+        var maxR: FloatArray? = null; var minR: FloatArray? = null
+        var maxC: FloatArray? = null; var minC: FloatArray? = null
+        fun upd(a: FloatArray?, p: FloatArray, hi: Boolean) =
+            if (a == null) p.copyOf() else FloatArray(p.size) { if (hi) maxOf(a[it], p[it]) else minOf(a[it], p[it]) }
+        frames(ms) { b ->
+            val r = Profiles.profile(b, 0); val c = Profiles.profile(b, 1)
+            maxR = upd(maxR, r, true); minR = upd(minR, r, false)
+            maxC = upd(maxC, c, true); minC = upd(minC, c, false)
+        }
+        return if (maxR == null || minR == null || maxC == null || minC == null) null
+            else listOf(maxR!! to minR!!, maxC!! to minC!!)
+    }
+
+    /**
+     * Wait until a CRT is in view: running slightly off the CRT's rate at half-refresh
+     * exposure, a CRT shows a band sweeping across a bright area, so a wide run of rows
+     * (or columns) is sometimes lit and sometimes dark. Ordinary scenes don't do that.
+     * Two sweeps in a row must agree, so waving the phone past a lamp doesn't count.
+     */
+    private suspend fun search(hz: Double, halfRate: Boolean) {
+        skipSearch = false
+        t = 1e9 / hz
+        k = if (halfRate) 2 else 1
+        val half = (t / 2).roundToLong()
+        val off = (k * t).roundToLong() + 100_000
+        iso = 400.coerceIn(camera.isoRange)
+        awbLock = false
+        focus = null
+        apply(listOf(off), half)
+        var last: IntRange? = null
+        var lastAxis = -1
+        while (!skipSearch) {
+            var bright = Double.NaN
+            frames(100) { b -> bright = SyncMath.percentile(Profiles.luma(b), 0.99) }
+            if (!bright.isNaN()) {
+                val next = SyncMath.nextIso(iso, bright, 85.0, camera.isoRange)
+                if (abs(next - iso) > iso * 0.15) { iso = next; apply(listOf(off), half) }
+            }
+            val sw = sweepProfiles(1500) ?: continue
+            var found: Pair<Int, IntRange>? = null
+            for ((ax, mm) in sw.withIndex()) {
+                val (mx, mn) = mm
+                val reg = BandTracker.screenRegion(mx, 0.1) ?: continue
+                val swing = reg.map { (mx[it] - mn[it]).toDouble() }.average()
+                if (swing >= 50) { found = ax to reg; break }
+            }
+            if (found != null) {
+                val (ax, reg) = found
+                val prev = last
+                if (prev != null && ax == lastAxis) {
+                    val overlap = (minOf(prev.last, reg.last) - maxOf(prev.first, reg.first)).toDouble() /
+                        maxOf(prev.last - prev.first, reg.last - reg.first)
+                    if (overlap > 0.7) { say("search: CRT seen (axis $ax, $reg)"); return }
+                }
+                last = reg; lastAxis = ax
+            } else { last = null; lastAxis = -1 }
+        }
+        say("search: skipped by the user")
     }
 
     /** Manual focus (diopters) or null for autofocus; applied without breaking the lock. */
