@@ -114,7 +114,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                     e.status.collect { s ->
                         _state.update { it.copy(sync = s) }
                         val locked = s.phase == Phase.Locked
-                        if (locked && !wasLocked) { baseFocus = cam.lastFocus; if (prefs.soften > 0f) applySoften() }
+                        // Freeze focus where autofocus settled, so it can't hunt while recording.
+                        if (locked && !wasLocked) { baseFocus = cam.lastFocus; applySoften() }
                         wasLocked = locked
                     }
                 }
@@ -168,8 +169,10 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         val cam = camera ?: return
         val v = prefs.soften
         val base = baseFocus ?: cam.lastFocus
-        val target = if (v <= 0f || base == null || cam.minFocusDiopters <= 0f) null
-            else (base + v * 1.0f).coerceAtMost(cam.minFocusDiopters) // up to 1 diopter nearer
+        val target = when {
+            base == null || cam.minFocusDiopters <= 0f -> null       // no manual focus: leave autofocus
+            else -> (base + v * 1.0f).coerceAtMost(cam.minFocusDiopters) // locked, softened up to 1 diopter nearer
+        }
         scope.launch { e.setFocus(target) }
     }
 

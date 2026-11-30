@@ -101,7 +101,8 @@ Each milestone ends with an installable pre-release.
 - **Done when:** detection matches `video_info` within 0.05 Hz on the test displays.
 
 ### M4 – Polish and F-Droid
-- Focus (with peaking), exposure, white balance, zoom; manual band slider override; settings persistence.
+- Focus: tap-and-hold to focus and lock, manual focus slider (with peaking); exposure, white balance, zoom;
+  manual band slider override; settings persistence. (0.4.1 already freezes focus once locked.)
 - Accessibility pass, F-Droid metadata (fastlane), reproducible build check.
 - **Done when:** accepted into F-Droid.
 

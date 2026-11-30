@@ -297,7 +297,7 @@ class SyncEngine(
     /** Positions of features that don't move when nudged (screen edge, bezel glare). */
     private val static = ArrayList<Double>()
 
-    private fun isStatic(x: Double) = static.any { abs(it - x) <= 5 }
+    private fun isStatic(x: Double) = static.any { abs(it - x) <= 9 }
 
     /** Steady lines over [durationMs], including static ones. */
     private suspend fun allLines(durationMs: Long): List<Double> {
@@ -330,7 +330,8 @@ class SyncEngine(
         var tries = 0
         while (seen.isNotEmpty()) {
             if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
-            val from = seen.first()
+            val from = verify(seen.first())
+            if (from == null) { seen = seen.drop(1).filterNot { isStatic(it) }; continue }
             val shift = hideShiftUs(from)
             say("hide: lines $seen, moving %.1f to target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
             nudgeUs(shift)
@@ -357,6 +358,26 @@ class SyncEngine(
         } else say("learn: moved %.1f px (expected %.1f); ignored".format(moved, expected))
     }
 
+    /**
+     * Before a big hiding nudge, check that the line at [x] is really the sliver: a
+     * small nudge (about 15 px) must move it. Edges and glare stay put; those are
+     * marked static. Returns the sliver's new position, or null if it wasn't the sliver.
+     */
+    private suspend fun verify(x: Double): Double? {
+        val smallUs = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
+        nudgeUs(smallUs)
+        delay(400)
+        val after = allLines(400)
+        if (after.any { abs(it - x) <= 3 }) {
+            static += x
+            say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
+            return null
+        }
+        val expected = x + gs * smallUs
+        val moved = after.filterNot { isStatic(it) }.minByOrNull { abs(it - expected) }
+        return if (moved != null && abs(moved - expected) <= 10) moved else expected
+    }
+
     /** Keep the sliver hidden until cancelled. */
     private suspend fun hold() {
         var lastCorrection = now()
@@ -379,7 +400,8 @@ class SyncEngine(
             val visible = seen.isNotEmpty()
             _status.update { it.copy(bandVisible = visible) }
             if (visible) {
-                val from = seen.first()
+                val from = verify(seen.first())
+                if (from == null) { _status.update { it.copy(bandVisible = false) }; continue }
                 val shift = hideShiftUs(from)
                 say("hold: lines $seen, nudge %.0f us".format(shift))
                 nudgeUs(shift)
