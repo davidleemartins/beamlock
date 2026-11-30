@@ -111,13 +111,15 @@ Progress (2026-11-29, Fairphone 6, Toshiba TV, MiSTer NES core at 60.10 Hz):
 - Detect the refresh rate (target: ~15 s, 45–130 Hz) from the band, with presets as fallback.
 - **Done when:** detection matches `video_info` within 0.05 Hz on the test displays.
 
-### M4 – Polish and F-Droid
+### M4 – Polish
 - Focus: tap-and-hold to focus and lock, manual focus slider (with peaking); exposure, white balance, zoom;
   manual band slider override; settings persistence. (0.4.1 already freezes focus once locked.)
-- Accessibility pass, F-Droid metadata (fastlane), reproducible build check.
-- **Done when:** accepted into F-Droid.
+- Accessibility pass (TalkBack labels, touch targets, Remove animations).
+- **Done when:** a non-technical user can lock and record from the in-app guide alone.
 
 ### Later
+- F-Droid (deliberately pushed far out: only once sync is reliable on normal content and on more than
+  one phone). Needs fastlane metadata, tagged release builds, and a merge request to fdroiddata.
 - Looks/filters (CRT, phosphor colors), adjustments, moiré reduction, photo mode.
 - Degauss sound on re-lock (nice to have). Needs a freely licensed recording (CC0/CC-BY); the two CC0
   clips found on Freesound were rejected, so record one from a PVM/VGA monitor or synthesize it.
