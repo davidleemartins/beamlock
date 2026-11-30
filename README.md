@@ -6,8 +6,8 @@
 > other phones Beamlock may work only partly or not at all. Features and settings can change without notice
 > between alpha versions.
 >
-> If you try it on another phone, run **Settings → Camera check** and send a
-> [device report](../../issues/new?template=device_report.yml). That's the most useful contribution right now.
+> Issues are closed while Beamlock is this early. If you try it on another phone, **Settings → Camera check**
+> shows whether your camera has what it needs.
 
 Beamlock is an open-source Android camera app for filming CRT televisions and monitors **without the
 rolling dark band** that normally runs through the picture.
@@ -40,7 +40,7 @@ The camera techniques were worked out and measured on real hardware with
 - **Photos** of the locked picture, saved to `Pictures/Beamlock` (1080p for now).
 - **Focus:** autofocus that locks once synced, touch and hold to refocus, manual focus, and **moiré
   reduction** (a slight softening that stops the screen's dot pattern clashing with the camera).
-- **Camera check:** shows what your phone's camera can do and copies a device report for GitHub.
+- **Camera check:** shows what your phone's camera can do, with a copyable device report.
 - **How-to guide** in the app (the **?** button), volume-key shutter, last-clip thumbnail, debug log.
 - **Private:** no accounts, ads, tracking or network access. Permissions: camera, and microphone for sound.
 - Material 3 Expressive design, dark theme with a color-bar palette (or your wallpaper's colors), TalkBack

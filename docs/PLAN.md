@@ -93,7 +93,7 @@ Each milestone ends with an installable pre-release.
 
 ### M1 – First usable app (Fairphone 6)
 - Compose + Material 3 Expressive shell, dark only, color-bar palette (dynamic color optional), edge-to-edge, haptics, portrait/landscape.
-- First-run alpha notice (tested on Fairphone 6 only; link to device reports).
+- First-run alpha notice (tested on Fairphone 6 only).
 - Refresh presets (consumer TV/PVM 240p ~60 Hz, NTSC 59.94, NES/SNES 60.1, PAL 50, VGA 60/70/75/85,
   arcade) and manual entry.
 - Camera engine: high-speed 60 fps sync (and 30 fps k=2) plus normal ≤30 fps mode.
@@ -117,7 +117,8 @@ Progress (2026-11-29, Fairphone 6, Toshiba TV, MiSTer NES core at 60.10 Hz):
 ### M2 – Other phones
 - First-run setup test: hardware level, manual control, normal-mode timing, high-speed modes (including
   empty-frame check), nudge behaviour. Stores a capability profile and enables only passing modes.
-- "Copy device report" button + GitHub device-report form.
+- "Copy device report" button. (GitHub issues and the device-report form are switched off during the
+  early alpha; bring the form back when other people start testing.)
 - **Done when:** the setup test produces a correct profile on the Fairphone 6 and degrades gracefully on
   a phone without manual control (emulator/Firebase Test Lab).
 

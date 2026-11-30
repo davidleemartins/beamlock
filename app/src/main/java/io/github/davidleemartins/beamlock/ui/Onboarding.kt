@@ -51,7 +51,7 @@ fun AlphaNotice(onContinue: (checkCamera: Boolean) -> Unit) {
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Bullet("Your phone needs a 120 fps high-speed video mode with manual exposure. If it doesn't have one, Beamlock will say so.")
         Bullet("Keep the whole CRT screen in view, with a bright picture, while it locks.")
-        Bullet("Report how it works on your phone on GitHub; it helps the most right now.")
+        Bullet("Expect rough edges: features and settings can change between alpha versions.")
         Spacer(Modifier.height(8.dp))
         Button({ onContinue(true) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Check my camera", fontSize = 16.sp) }
         TextButton({ onContinue(false) }, Modifier.fillMaxWidth()) { Text("Skip for now") }

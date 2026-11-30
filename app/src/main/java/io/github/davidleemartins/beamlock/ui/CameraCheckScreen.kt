@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +64,6 @@ import kotlinx.coroutines.withContext
 fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
     BackHandler(onBack = onDone)
     val ctx = LocalContext.current
-    val uri = LocalUriHandler.current
     var items by remember { mutableStateOf<List<CameraCheck.Item>>(emptyList()) }
     var dump by remember { mutableStateOf("") }
     var live by remember { mutableStateOf<CameraCheck.Item?>(null) }
@@ -152,7 +150,7 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
                 val (title, body) = when (report.verdict) {
                     CameraCheck.Result.Pass -> "This phone should work" to "Everything Beamlock needs is here. Results on real CRTs still vary during the alpha."
                     CameraCheck.Result.Warn -> "This phone should mostly work" to "Some extras are missing; see the warnings."
-                    else -> "Beamlock can't sync on this phone yet" to "Please send the report anyway: it tells us what to support next."
+                    else -> "Beamlock can't sync on this phone yet" to "The report lists what's missing. Support for more phones is planned."
                 }
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
@@ -162,8 +160,6 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("Beamlock camera check", report.text))
                     copied = true
                 }, Modifier.fillMaxWidth().height(48.dp)) { Text(if (copied) "Copied" else "Copy device report") }
-                Button({ uri.openUri("https://github.com/davidleemartins/beamlock/issues/new?template=device_report.yml") },
-                    Modifier.fillMaxWidth().height(48.dp)) { Text("Report on GitHub") }
             }
         }
     }

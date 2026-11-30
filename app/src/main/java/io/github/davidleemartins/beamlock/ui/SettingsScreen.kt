@@ -108,18 +108,11 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
                 Text("What the last lock attempts measured. Helps fix problems.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer).clickable { uri.openUri(REPO) }.padding(16.dp)) {
             Column {
                 Text("Source code")
                 Text("github.com/davidleemartins/beamlock · GPL-3.0", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer).clickable { uri.openUri("$REPO/issues/new/choose") }.padding(16.dp)) {
-            Column {
-                Text("Report how it works on your phone")
-                Text("Opens GitHub", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(16.dp))
