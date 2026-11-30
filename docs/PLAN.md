@@ -65,10 +65,20 @@ Each milestone ends with an installable pre-release.
 - Mockups of: camera screen (portrait + landscape), refresh-rate picker, calibration/hiding progress,
   recording state, setup test, settings, first-run alpha notice.
 - App icon concept.
-- **Done when:** the design direction is approved.
+- **Done when:** the design direction is approved. **Approved 2026-11-29.**
+***REMOVED***
+- Decisions:
+  - Dark theme only. Default palette from the color bars on neutral graphite: cyan primary, green only
+    for "Locked"/done, yellow and magenta accents, red record. Optional wallpaper (dynamic) colors.
+  - Icon: small CRT TV showing color bars with one bright beam line (option A).
+  - Hiding the band is always on; Settings only offers a "Manual band slider" override (off by default).
+  - Motion: CRT power-on/off on open/close; calibration wave flattens as drift drops; lock moment (beam
+    sweep, pill reshapes, firm haptic); degauss wobble on re-lock; record button turns while recording and
+    reshapes to stop; Hz/timer styled like a TV on-screen display; light haptic ticks per step.
+    Nothing animates over the picture while recording; all short; all off with "Remove animations".
 
 ### M1 – First usable app (Fairphone 6)
-- Compose + Material 3 Expressive shell, dynamic color, edge-to-edge, haptics, portrait/landscape.
+- Compose + Material 3 Expressive shell, dark only, color-bar palette (dynamic color optional), edge-to-edge, haptics, portrait/landscape.
 - First-run alpha notice (tested on Fairphone 6 only; link to device reports).
 - Refresh presets (consumer TV/PVM 240p ~60 Hz, NTSC 59.94, NES/SNES 60.1, PAL 50, VGA 60/70/75/85,
   arcade) and manual entry.
@@ -96,6 +106,9 @@ Each milestone ends with an installable pre-release.
 
 ### Later
 - Looks/filters (CRT, phosphor colors), adjustments, moiré reduction, photo mode.
+- Degauss sound on re-lock (nice to have). Needs a freely licensed recording (CC0/CC-BY); the two CC0
+  clips found on Freesound were rejected, so record one from a PVM/VGA monitor or synthesize it.
+  Never play while recording; respect silent mode; "Sounds" toggle.
 - Google Play (needs a closed test with 12 testers for 14 days for a new personal account).
 
 ## Test matrix
