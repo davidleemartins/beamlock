@@ -239,10 +239,16 @@ fun CameraScreen(controller: Controller, openCheck: () -> Unit, openSettings: ()
                         drawCircle(Bars.yellow, 4.dp.toPx(), p)
                     }
                 }
-                IconButton(openSettings, Modifier.align(Alignment.TopStart).padding(12.dp),
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
-                    Icon(Icons.Filled.Settings, "Settings")
+                var showHelp by remember { mutableStateOf(false) }
+                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(openSettings, colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
+                        Icon(Icons.Filled.Settings, "Settings")
+                    }
+                    IconButton({ showHelp = true }, colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
+                        Text("?", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    }
                 }
+                if (showHelp) HelpSheet { showHelp = false }
                 Column(Modifier.align(Alignment.TopCenter).padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusPill(state.recording, state.recordedSeconds, sync.phase, sync.hz)
@@ -606,6 +612,46 @@ private fun ManualBandSlider(move: (Double) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Text("Band position", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Slider(value, { v -> move((v - value).toDouble()); value = v })
+    }
+}
+
+// ---------- How to use ----------
+
+@Composable
+private fun HelpSheet(onDismiss: () -> Unit) {
+    val steps = listOf(
+        "Show a plain, bright picture" to "A white or light screen works best (240p Test Suite → solid color, a light menu, a blank page).",
+        "Hold the phone sideways" to "Get the whole CRT screen in view. A tripod or a steady surface helps.",
+        "Pick the refresh rate" to "Choose the closest preset; Beamlock measures the exact rate while it locks.",
+        "Tap Ready" to "When Beamlock says \"CRT found\", tap Ready and keep still for about 45 seconds.",
+        "Switch to your game" to "Once it says Locked, change to whatever you want to film.",
+        "Record or take a photo" to "Use the big button or a volume key. Clips go to Movies/Beamlock, photos to Pictures/Beamlock.",
+    )
+    val tips = listOf(
+        "If it asks you to move back, do: there has to be room to tuck the band out of sight.",
+        "Pink or rainbow patches on camera are moiré. Open Focus and raise Moiré reduction.",
+        "If a line shows up, tap Re-lock (on a bright screen).",
+        "Touch and hold the picture to refocus.",
+    )
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("How to film a CRT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            steps.forEachIndexed { i, (title, body) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(32.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, fontWeight = FontWeight.SemiBold)
+                        Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Text("Tips", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            tips.forEach { Bullet(it) }
+        }
     }
 }
 
