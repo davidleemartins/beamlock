@@ -252,13 +252,10 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                             .background(Bars.scrim).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val seen = sync.crtSeen > 0
                             Text(if (seen) "CRT found" else "Point at your CRT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                            Text(when {
-                                prefs.manualStart && seen -> "Set the phone up so the whole screen is in view, then tap Ready. A bright, plain picture works best."
-                                prefs.manualStart -> "Beamlock will let you know when it sees one."
-                                seen -> "Hold still… locking starts in a moment (${sync.crtSeen}/3)."
-                                else -> "Beamlock starts locking once it sees a CRT and the phone is still. A bright, plain picture works best."
-                            }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                            if (seen || !prefs.manualStart) Button({ controller.lockNow() }) { Text(if (prefs.manualStart) "Ready" else "Lock now") }
+                            Text(if (seen) "Set the phone up so the whole screen is in view, then tap Ready. A bright, plain picture works best."
+                                else "Beamlock will let you know when it sees one.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            if (seen) Button({ controller.lockNow() }) { Text("Ready") }
                             else FilledTonalButton({ controller.lockNow() }) { Text("Lock anyway") }
                         }
                         !locked && !state.recording && state.cameraReady -> Box(Modifier.clip(RoundedCornerShape(24.dp))
@@ -637,12 +634,8 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
             Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
         Section("Sync")
-        SwitchRow("Manual band slider", "Move the band yourself while recording, if auto-hide misses", manual, top = true, bottom = false) {
+        SwitchRow("Manual band slider", "Move the band yourself while recording, if auto-hide misses", manual, top = true, bottom = true) {
             manual = it; prefs.manualSlider = it
-        }
-        var manualStart by remember { mutableStateOf(prefs.manualStart) }
-        SwitchRow("Start locking by itself", "Once it sees a CRT and the phone is still, instead of waiting for Ready", !manualStart, top = false, bottom = true) {
-            manualStart = !it; prefs.manualStart = !it
         }
         Section("Look")
         SwitchRow("Wallpaper colors", "Use your wallpaper's colors instead of the color-bar palette", wallpaperColors, top = true, bottom = true, onChange = setWallpaperColors)

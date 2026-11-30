@@ -78,10 +78,10 @@ class SyncEngine(
     private fun set(phase: Phase, progress: Float) = _status.update { it.copy(phase = phase, progress = progress) }
 
     /** Calibrate, hide, then hold until cancelled. */
-    suspend fun run(hz: Double, halfRate: Boolean, waitForCrt: Boolean, manualStart: Boolean = false) {
+    suspend fun run(hz: Double, halfRate: Boolean, waitForCrt: Boolean) {
         _status.value = SyncStatus(hz = hz, phase = if (waitForCrt) Phase.Searching else Phase.Starting)
         try {
-            if (waitForCrt) search(hz, halfRate, manualStart)
+            if (waitForCrt) search(hz, halfRate)
             calibrate(hz, halfRate)
             hold()
         } catch (e: Failure) {
@@ -122,7 +122,8 @@ class SyncEngine(
      * (or columns) is sometimes lit and sometimes dark. Ordinary scenes don't do that.
      * Two sweeps in a row must agree, so waving the phone past a lamp doesn't count.
      */
-    private suspend fun search(hz: Double, halfRate: Boolean, manualStart: Boolean) {
+    /** Watch for a CRT (shown as "CRT found") until the user taps Ready. */
+    private suspend fun search(hz: Double, halfRate: Boolean) {
         skipSearch = false
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
@@ -158,13 +159,10 @@ class SyncEngine(
                     maxOf(prev.last - prev.first, reg.last - reg.first) > 0.7
                 streak = if (steady) streak + 1 else 1
                 _status.update { it.copy(crtSeen = streak) }
-                // Automatic start: the same screen in 3 sweeps in a row (about 5 s held still),
-                // so it doesn't start while you're still setting up.
-                if (!manualStart && streak >= 3) { say("search: CRT seen and steady (axis $ax, $reg)"); return }
                 last = reg; lastAxis = ax
             } else { last = null; lastAxis = -1; streak = 0; _status.update { it.copy(crtSeen = 0) } }
         }
-        say("search: skipped by the user")
+        say("search: Ready tapped (CRT seen: ${_status.value.crtSeen > 0})")
     }
 
     /** Manual focus (diopters) or null for autofocus; applied without breaking the lock. */

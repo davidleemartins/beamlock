@@ -56,10 +56,6 @@ class Prefs(context: Context) {
     var soften: Float
         get() = p.getFloat("soften", 0f)
         set(v) = p.edit().putFloat("soften", v).apply()
-    /** Start locking only when the user taps Ready (default), instead of by itself once a CRT is seen. */
-    var manualStart: Boolean
-        get() = !p.getBoolean("autoStart", false)
-        set(v) = p.edit().putBoolean("autoStart", !v).apply()
     var wallpaperColors: Boolean
         get() = p.getBoolean("wallpaperColors", false)
         set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
@@ -147,7 +143,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         log("lock: ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}, wait for CRT $first")
         syncJob = scope.launch {
             // run() only returns if locking failed; try once more on our own, then wait for the user.
-            e.run(prefs.hz, prefs.halfRate, waitForCrt = first, manualStart = prefs.manualStart)
+            e.run(prefs.hz, prefs.halfRate, waitForCrt = first)
             say("Couldn't lock (${e.status.value.error}). Trying again…")
             delay(2000)
             e.run(prefs.hz, prefs.halfRate, waitForCrt = false)
