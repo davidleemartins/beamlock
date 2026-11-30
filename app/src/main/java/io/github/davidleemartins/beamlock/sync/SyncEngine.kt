@@ -168,7 +168,10 @@ class SyncEngine(
     /** Manual focus (diopters) or null for autofocus; applied without breaking the lock. */
     suspend fun setFocus(diopters: Float?) {
         focus = diopters
-        if (pattern.isNotEmpty()) try { camera.repeat(HsCamera.Shot(pattern, exposure, iso, awbLock, focus)) } catch (_: Exception) {}
+        if (pattern.isNotEmpty()) try {
+            camera.repeat(HsCamera.Shot(pattern, exposure, iso, awbLock, focus))
+            if (diopters == null) camera.triggerAutofocus()
+        } catch (_: Exception) {}
         say("focus: ${diopters ?: "auto"}")
     }
 

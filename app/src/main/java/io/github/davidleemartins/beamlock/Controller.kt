@@ -188,7 +188,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             while (android.os.SystemClock.uptimeMillis() < until && settled < 3) {
                 val st = cam.afState
                 settled = if (st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
-                    st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED) settled + 1 else 0
+                    st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                    st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) settled + 1 else 0
                 delay(150)
             }
             log("refocus: af state ${cam.afState}, focus ${cam.lastFocus}")

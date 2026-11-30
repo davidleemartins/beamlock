@@ -161,7 +161,7 @@ class HsCamera(context: Context) {
         }
     }
 
-    private fun requests(s: Shot, frameDurationNs: Long, tag: Any? = null): List<CaptureRequest> {
+    private fun requests(s: Shot, frameDurationNs: Long, tag: Any? = null, afTrigger: Boolean = false): List<CaptureRequest> {
         val d = device ?: error("camera closed")
         val hs = session ?: error("no session")
         val b = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
@@ -176,9 +176,14 @@ class HsCamera(context: Context) {
             set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
             set(CaptureRequest.SENSOR_SENSITIVITY, s.iso)
             if (tag != null) setTag(tag)
-            s.focusDiopters?.let {
+            val f = s.focusDiopters
+            if (f != null) {
                 set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-                set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
+                set(CaptureRequest.LENS_FOCUS_DISTANCE, f)
+            } else {
+                // Say so explicitly: after manual focus some cameras leave autofocus idle otherwise.
+                set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                if (afTrigger) set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
             }
         }
         return hs.createHighSpeedRequestList(b.build())
@@ -198,6 +203,13 @@ class HsCamera(context: Context) {
      * mix that can take most of a second, and checking the picture sooner would see
      * the band where it was before the nudge.
      */
+    /** Ask autofocus to focus now (one batch, no timing change beyond the first pattern step). */
+    suspend fun triggerAutofocus() = onCamera {
+        val s = shot ?: return@onCamera
+        if (s.focusDiopters != null) return@onCamera
+        session!!.captureBurst(requests(s, s.frameDurationsNs[0], afTrigger = true), callback, handler)
+    }
+
     suspend fun nudge(extraNs: Long) {
         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
         onCamera {
