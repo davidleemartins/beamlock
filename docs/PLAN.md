@@ -96,6 +96,9 @@ Progress (2026-11-29, Fairphone 6, Toshiba TV, MiSTer NES core at 60.10 Hz):
 - 0.4.1: 87 s recording, 60 s on white then the 240p Test Suite: no band in any checked frame, no
   corrections needed after recording started.
 - Still to do: 2-minute run; PVM and VGA monitor (first test above ~60 Hz).
+- 0.5.x: Ready button, 30 fps works, focus controls, moiré softening (helps a lot). Longer recordings
+  still show the line briefly now and then. **Parked to work on the UI; see [SYNC-NOTES.md](SYNC-NOTES.md)
+  before resuming.**
 
 ### M2 – Other phones
 - First-run setup test: hardware level, manual control, normal-mode timing, high-speed modes (including

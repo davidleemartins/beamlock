@@ -1,0 +1,63 @@
+# Sync follow-up notes
+
+Where the band-hiding work stood when we paused it to work on the UI (2026-11-29, alpha 0.5.6).
+Read this before touching `sync/SyncEngine.kt` again.
+
+## Status
+
+- Locking works: refresh measured to ~0.01 Hz, 60 fps and 30 fps, Ready-button start.
+- Best results: 87 s and 55 s recordings with no band (0.4.1, 0.5.1); white screen then game content.
+- **Open problem:** in longer recordings the sliver still shows up now and then. 0.5.6 test (108 s):
+  visible briefly at ~5 s, ~52 s and ~96 s, re-hidden within a few seconds each time on plain
+  screens. On busy game graphics the app can't see it, so it can stay visible (0.5.3 test: from 1:35).
+
+## What each test taught us
+
+| Version | Symptom | Cause | Fix |
+| --- | --- | --- | --- |
+| 0.1 | Diagonal line, never hidden | Portrait: sensor rows cross the CRT's scan lines | Landscape only |
+| 0.1 | "Band hidden" while it rolled | Sliver is red/cyan, not dark | Per-channel detection (`findLines`) |
+| 0.2 | Line parked at the bottom edge | Hide target/search used a 4%-inset region | Target past the real edge |
+| 0.3 | Corrections threw the sliver mid-screen | Screen edge detected as "the line" | Several lines per frame, static features |
+| 0.4 | Screen edge shifted 5 px with hand movement | Static tolerance too tight | Test nudge before hiding, 9 px |
+| 0.5 | Steady creep | Repeated test nudges add up | Undo test nudge, rate-limit |
+| 0.5.1 | Real sliver ignored as "static" | Nudge lands only between rounds of the 20-batch pattern (~0.7 s); checked too early | `nudge()` waits for the capture result |
+| 0.5.3 | Visible from 1:35 on game content | Blind hold used a ±1 px/s drift estimate | Measure drift on the sliver for 8 s |
+| 0.5.5 | Visible from the start | Sliver sat in the unsearched outer margin; "none found" taken as hidden | `bringIntoView()` before measuring/hiding |
+| 0.5.6 | Brief appearances every ~40–50 s | See below | Open |
+
+## Likely causes of what's left
+
+1. **Sensitivity (px per µs) is uncertain.** Half-exposure `g` and the sync-exposure measurement
+   differed by up to 58% (0.5.5: -0.0295 vs -0.0466). Pairing often fails when two lines are seen
+   ("can't pair the sliver; using g"). A wrong `gs` mis-sizes every drift correction and puts the
+   hide target in the wrong place.
+2. **Drift is assumed constant.** The feed-forward uses one number for the whole recording. Any
+   error accumulates; with a half hidden zone of ~110 px, 2 px/s of error shows the line in ~1 min.
+3. **The outer margin is blind.** Bezel glare stops us searching the outer ~4% of the screen,
+   which is visible in the video.
+4. **Busy pictures give no feedback.** On game graphics `findLines` returns nothing on purpose.
+
+## Ideas, roughly in order
+
+1. **Phase model from frame accounting.** We know every frame's duration (the pattern, plus each
+   nudge) from capture results. After measuring the CRT period once, phase = Σ frame durations −
+   n·T. Predict where the sliver is at all times instead of reacting to sightings; each sighting
+   then corrects T (and `gs`) like a small Kalman filter. This also makes the blind hold on game
+   content principled.
+2. **Measure `gs` robustly:** two or three test nudges of different sizes, pair lines by predicted
+   position, take the median.
+3. **Learn drift from every re-hide:** time and position of each sighting vs prediction → update
+   `holdDrift`.
+4. **Detect the sliver over game content** by difference: a tiny nudge moves only the sliver, so
+   frame differences just before/after show it even on a busy picture.
+5. **Search the margin carefully:** use the static-feature map from calibration to subtract edge
+   glare instead of excluding the margin.
+
+## How to test
+
+Lock on a white screen (240p Test Suite → solid color), wait for "Locked", switch to the test suite
+or a game, record 2+ minutes. Share the debug log from Settings. Useful log lines: `sync
+sensitivity`, `sync drift`, `found the sliver`, `hold: lines`, `learn`, `static feature`.
+Analysis scripts used during testing tracked line positions per frame (high-pass per channel on
+the middle 30% of columns, peaks above 24); see the 0.5.x commit messages for findings.
