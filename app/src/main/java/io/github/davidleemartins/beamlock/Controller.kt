@@ -56,6 +56,10 @@ class Prefs(context: Context) {
     var soften: Float
         get() = p.getFloat("soften", 0f)
         set(v) = p.edit().putFloat("soften", v).apply()
+    /** "v|uri" or "p|uri" of the newest saved clip or photo. */
+    var lastMedia: String?
+        get() = p.getString("lastMedia", null)
+        set(v) = p.edit().putString("lastMedia", v).apply()
     var wallpaperColors: Boolean
         get() = p.getBoolean("wallpaperColors", false)
         set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
@@ -115,7 +119,11 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             val v = newest(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Movies/Beamlock")
             val p = newest(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Pictures/Beamlock")
             val pick = listOfNotNull(v?.let { Triple(it.first, it.second, true) }, p?.let { Triple(it.first, it.second, false) })
-                .maxByOrNull { it.second } ?: return@launch
+                .maxByOrNull { it.second } ?: prefs.lastMedia?.let { saved ->
+                    val uri = Uri.parse(saved.substringAfter('|'))
+                    val exists = try { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false } catch (e: Exception) { false }
+                    if (exists) Triple(uri, 0L, saved.startsWith("v|")) else null
+                } ?: return@launch
             _state.update { it.copy(lastMedia = pick.first, lastMediaIsVideo = pick.third) }
         }
     }
@@ -130,15 +138,26 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         try { activity.startActivity(view) } catch (e: Exception) { say("No app found to open it.") }
     }
 
+    private var starting = false
+    /** True between the activity's onStart and onStop. */
+    private var visible = true
+
     fun start(textureView: TextureView, texture: SurfaceTexture) {
-        if (camera != null) return
-        loadLastMedia()
         view = textureView
+        if (camera != null || starting || !visible) return
+        starting = true
+        loadLastMedia()
         scope.launch {
             try {
                 val cam = withContext(Dispatchers.Default) { HsCamera(context) }
                 val pipe = VideoPipeline(cam.size.width, cam.size.height, bitrate = 24_000_000)
                 camera = cam; pipeline = pipe
+                cam.onLost = { why ->
+                    scope.launch {
+                        log("camera lost ($why)")
+                        if (camera === cam) { stop(); if (visible) { delay(500); resume() } }
+                    }
+                }
                 cam.open(texture, pipe.inputSurface)
                 log("camera ${cam.cameraId}: iso ${cam.isoRange}, sensor ${cam.sensorOrientation} deg, realtime ts ${cam.realtimeTimestamps}")
                 val e = SyncEngine(cam, { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }, ::log)
@@ -159,8 +178,37 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                 Log.e("Controller", "start", e)
                 _state.update { it.copy(cameraError = e.message ?: e.toString()) }
                 stop()
+            } finally {
+                starting = false
             }
         }
+    }
+
+    /** Activity came back to the foreground: reopen the camera if the preview is still there. */
+    fun resume() {
+        visible = true
+        val v = view ?: return
+        val st = v.surfaceTexture
+        if (camera == null && v.isAvailable && st != null) start(v, st)
+    }
+
+    /** Activity went to the background (e.g. to view a clip): release the camera. */
+    fun pause() {
+        visible = false
+        stop()
+    }
+
+    /** The preview surface itself is gone. */
+    fun surfaceGone() {
+        stop()
+        view = null
+    }
+
+    /** Volume keys: take a photo or start/stop recording. Returns true if handled. */
+    fun shutter(): Boolean {
+        if (!_state.value.cameraReady) return false
+        if (prefs.photoMode) takePhoto() else toggleRecording()
+        return true
     }
 
     /**
@@ -302,6 +350,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             if (frames > 0) {
                 resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
                 _state.update { it.copy(lastMedia = uri, lastMediaIsVideo = true) }
+                prefs.lastMedia = "v|$uri"
                 say("Saved to Movies/Beamlock")
             } else {
                 resolver.delete(uri, null, null)
@@ -341,6 +390,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             if (ok) {
                 resolver.update(uri!!, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
                 _state.update { it.copy(lastMedia = uri, lastMediaIsVideo = false) }
+                prefs.lastMedia = "p|$uri"
             }
             else if (uri != null) resolver.delete(uri, null, null)
             withContext(Dispatchers.Main) { say(if (ok) "Photo saved to Pictures/Beamlock" else "Couldn't save the photo.") }
@@ -377,7 +427,6 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         file = null
         pipeline = null
         camera?.close(); camera = null
-        view = null
         // Finish any recording and free the encoder off the main thread; the activity's
         // scope may already be gone.
         Thread {

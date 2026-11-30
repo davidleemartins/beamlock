@@ -218,7 +218,9 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
     // scan lines), so Beamlock is used with the phone sideways.
     Row(Modifier.fillMaxSize().background(Bars.viewfinder).windowInsetsPadding(WindowInsets.displayCutout)) {
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)) {
+            // Fit the 16:9 picture inside the space left of the rail (by width first), so
+            // nothing on it is cut off on screens narrower than 16:9 after the rail.
+            Box(Modifier.aspectRatio(16f / 9f)) {
                 Viewfinder(controller, locked, state.relocks, state.cameraReady, state.photos)
                 // Touch and hold anywhere on the picture: focus once, then lock focus.
                 var ring by remember { mutableStateOf<Offset?>(null) }
@@ -287,7 +289,7 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                     .clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 4.dp)) {
                     ManualBandSlider { controller.moveBand(it) }
                 }
-                SnackbarHost(snack, Modifier.align(Alignment.Center))
+                SnackbarHost(snack, Modifier.align(Alignment.TopCenter).padding(top = 72.dp).widthIn(max = 520.dp))
             }
         }
 
@@ -388,7 +390,7 @@ private fun Viewfinder(controller: Controller, locked: Boolean, relocks: Int, re
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { fitLandscape(); controller.start(this@apply, st) }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { st.setDefaultBufferSize(1920, 1080); fitLandscape() }
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { controller.stop(); return true }
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { controller.surfaceGone(); return true }
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                 }
             }

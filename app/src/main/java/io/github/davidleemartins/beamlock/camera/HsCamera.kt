@@ -63,6 +63,8 @@ class HsCamera(context: Context) {
     private val executor = Executor { handler.post(it) }
 
     private var device: CameraDevice? = null
+    /** Called (camera thread) if the camera is lost after opening, e.g. the system takes it while we're in the background. */
+    @Volatile var onLost: ((String) -> Unit)? = null
     private var session: CameraConstrainedHighSpeedCaptureSession? = null
     private var preview: Surface? = null
     private var encoder: Surface? = null
@@ -136,10 +138,12 @@ class HsCamera(context: Context) {
                 override fun onDisconnected(d: CameraDevice) {
                     d.close(); device = null
                     if (c.isActive) c.resumeWithException(IllegalStateException("The camera was taken by another app."))
+                    else onLost?.invoke("disconnected")
                 }
                 override fun onError(d: CameraDevice, error: Int) {
                     d.close(); device = null
                     if (c.isActive) c.resumeWithException(IllegalStateException("Camera error $error."))
+                    else onLost?.invoke("error $error")
                 }
             })
         }

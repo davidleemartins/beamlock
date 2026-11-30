@@ -20,6 +20,26 @@ import io.github.davidleemartins.beamlock.ui.BeamlockTheme
 
 class MainActivity : ComponentActivity() {
 
+    override fun onStart() {
+        super.onStart()
+        if (::controller.isInitialized) controller.resume()
+    }
+
+    override fun onStop() {
+        // Leaving the app (e.g. to watch a clip): release the camera; reopen on return.
+        if (::controller.isInitialized) controller.pause()
+        super.onStop()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if ((keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            event?.repeatCount == 0 && ::controller.isInitialized && controller.shutter()) return true
+        if ((keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            ::controller.isInitialized && controller.state.value.cameraReady) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+
     private lateinit var prefs: Prefs
     lateinit var controller: Controller
         private set
