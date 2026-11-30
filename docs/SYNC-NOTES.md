@@ -54,6 +54,18 @@ Read this before touching `sync/SyncEngine.kt` again.
 5. **Search the margin carefully:** use the static-feature map from calibration to subtract edge
    glare instead of excluding the margin.
 
+## Locking without a white screen (requested)
+
+Today locking needs a plain, bright picture: calibration watches the band's edges at half exposure,
+and on game graphics the picture's own edges get in the way. Users without a white screen (no test
+suite, a VCR, a computer, a console with no bright menu) need another way. Idea: **flat-field the
+band against the picture.** Alternate exposures batch by batch (half refresh, then full refresh):
+the full-exposure frame shows the picture with no band, so dividing the half-exposure frame by it
+leaves only the band (lit ≈ 1, dark ≈ 0) whatever the content, except where the picture is black.
+Frames are 1/60 s apart, so slow or static content cancels; fast scrolling needs more frames. Check
+that per-batch exposure changes are honoured in high-speed mode (the probe only changed frame
+duration per batch). With that, the sliver can also be found over game content during the hold.
+
 ## How to test
 
 Lock on a white screen (240p Test Suite → solid color), wait for "Locked", switch to the test suite
