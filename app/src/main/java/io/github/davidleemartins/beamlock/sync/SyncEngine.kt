@@ -25,6 +25,8 @@ data class SyncStatus(
     val error: String? = null,
     /** The CRT's real refresh period by the phone's clock, once measured. */
     val periodNs: Double? = null,
+    /** Advice for the user, e.g. to move back. */
+    val hint: String? = null,
 )
 
 /**
@@ -47,6 +49,8 @@ class SyncEngine(
     private val camera: HsCamera,
     /** Grab the current preview (main thread). */
     private val grab: () -> Bitmap?,
+    /** Diagnostic log (shared from Settings). */
+    private val say: (String) -> Unit = {},
 ) {
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status
@@ -55,7 +59,9 @@ class SyncEngine(
     private var t = 0.0           // refresh period, ns
     private var k = 1             // refreshes per camera frame
     private var axis = 0
-    private var region: IntRange? = null
+    private var region: IntRange? = null      // where to look for lines (slightly inset)
+    private var screen: IntRange? = null      // the whole lit screen
+    private var gs = 0.0                      // px per µs at the sync exposure (measured on the sliver)
     private var g = 0.0           // px per µs of phase
     private var pattern: List<Long> = emptyList()
     private var exposure = 0L
@@ -171,8 +177,11 @@ class SyncEngine(
         val vR = mr.indices.map { (mr[it] - nr[it]).toDouble() }.average()
         val vC = mc.indices.map { (mc[it] - nc[it]).toDouble() }.average()
         axis = if (vR >= vC) 0 else 1
-        region = BandTracker.screenRegion(if (axis == 0) mr else mc)
+        val maxP = if (axis == 0) mr else mc
+        region = BandTracker.screenRegion(maxP, 0.04)
             ?: throw Failure("Couldn't find the CRT screen. It should be bright and fill a good part of the picture.")
+        screen = BandTracker.screenRegion(maxP, 0.0)
+        say("sweep: axis $axis of ${maxP.size} px, screen ${screen}, search ${region}; iso $iso")
 
         // 3. Two-point drift measurement.
         set(Phase.MeasuringDrift, 0.22f)
@@ -184,6 +193,7 @@ class SyncEngine(
         val s1 = measure(2500).pxPerSec
         if (abs(s1 - s0) < 8.0) throw Failure("The band didn't respond to timing changes. Check the refresh rate and that the whole screen is in view.")
         g = BandTracker.pxPerMicrosecond(s0, s1, delta, fps)
+        say("two-point: f0 %d ns s0 %+.2f, +20us s1 %+.2f px/s; g %.5f px/us".format(f0, s0, s1, g))
         val fStar = BandTracker.zeroDriftFrameDuration(f0, s0, delta, s1)
         if (!fStar.isFinite() || abs(fStar - f0) > 300_000) throw Failure("The measured timing doesn't fit ${Presets.label(hz)}. Check the refresh rate.")
         _status.update { it.copy(periodNs = fStar / k, hz = 1e9 * k / fStar) }
@@ -201,6 +211,7 @@ class SyncEngine(
             apply(listOf(fB), half); delay(400); sB = measure(2000).pxPerSec
             if (sA * sB < 0) { mixed = listOf(); break }
         }
+        say("steps: fA %d %+.2f px/s, fB %d %+.2f px/s".format(fA, sA, fB, sB))
         if (mixed == null) throw Failure("Couldn't find camera timings on both sides of the CRT's rate.")
         var count = SyncMath.mixCount(sA, sB, n, want * 0.6)
         var drift = 0.0
@@ -211,6 +222,7 @@ class SyncEngine(
             drift = measure(3000).pxPerSec
             pattern = fds
             _status.update { it.copy(driftPxPerSec = drift, mix = "$count/$n") }
+            say("mix $count/$n: drift %+.2f px/s (want sign %+.0f)".format(drift, want))
             if (drift * want >= 0 || abs(drift) < 0.25) break
             count = (count + SyncMath.mixStep(sA, sB, want)).coerceIn(0, n)
         }
@@ -224,17 +236,52 @@ class SyncEngine(
         iso = (iso * half.toDouble() / full).roundToInt().coerceIn(camera.isoRange)
         apply(pattern, full)
         delay(700)
-        hide(attempts = 4)
+        gs = g
+        measureSyncSensitivity()
+        val cycle = abs(gs) * t / 1000.0
+        val scr = screen!!
+        val hiddenPx = cycle - (scr.last - scr.first)
+        say("sync: iso $iso, band cycle %.0f px, screen %d px, hidden zone %.0f px".format(cycle, scr.last - scr.first, hiddenPx))
+        if (hiddenPx < cycle * 0.12) {
+            _status.update { it.copy(hint = "Move the phone back a little so the CRT fills less of the picture. There's no room to hide the band.") }
+        }
+        hide(attempts = 5)
     }
 
+    /**
+     * Measure how far the sliver moves per µs of phase at the sync exposure, with one
+     * known nudge. This is the number hiding depends on, so it's measured on the sliver
+     * itself rather than trusted from the half-exposure band edges.
+     */
+    private suspend fun measureSyncSensitivity() {
+        val p0 = lines(700)
+        if (p0.size < 4) { say("sync sensitivity: no sliver visible to measure; using g"); return }
+        val a = p0.average()
+        val stepUs = (30.0 / abs(g)).coerceIn(200.0, 3000.0)
+        nudgeUs(stepUs)
+        delay(500)
+        val p1 = lines(600)
+        if (p1.size < 3) { say("sync sensitivity: sliver left view after %.0f us; using g".format(stepUs)); return }
+        val obs = (p1.average() - a) / stepUs
+        say("sync sensitivity: %.1f -> %.1f px after %.0f us: %.5f px/us (g %.5f)".format(a, p1.average(), stepUs, obs, g))
+        if (abs(obs) > abs(g) * 0.3 && abs(obs) < abs(g) * 3) gs = obs
+    }
+
+    /** Middle of the part of the band's cycle that never shows on screen. */
     private fun hiddenTarget(): Double {
-        val reg = region!!
-        val cycle = abs(g) * t / 1000.0
-        val hidden = cycle - (reg.last - reg.first)
-        return reg.last + hidden / 2
+        val scr = screen!!
+        val cycle = abs(gs) * t / 1000.0
+        val hidden = cycle - (scr.last - scr.first)
+        return scr.last + hidden / 2
     }
 
-    private suspend fun dips(durationMs: Long): List<Double> {
+    private fun hideShiftUs(from: Double): Double {
+        var shift = BandTracker.parkShiftUs(from, hiddenTarget(), gs, t / 1000.0)
+        if (shift < 0) shift += t / 1000.0 // only lengthen; a full period round ends in the same place
+        return shift
+    }
+
+    private suspend fun lines(durationMs: Long): List<Double> {
         val out = ArrayList<Double>()
         frames(durationMs) { b ->
             val (r, gr, bl) = Profiles.channels(b, axis)
@@ -245,17 +292,33 @@ class SyncEngine(
 
     /** Nudge the sliver into the hidden part of its cycle. */
     private suspend fun hide(attempts: Int) {
-        var seen = dips(800)
+        var seen = lines(800)
         var tries = 0
         while (seen.size >= 2) {
-            if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try Re-lock, or check the refresh rate.")
-            var shift = BandTracker.parkShiftUs(seen.average(), hiddenTarget(), g, t / 1000.0)
-            if (shift < 0) shift += t / 1000.0 // only lengthen; a full period round ends in the same place
+            if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
+            val from = seen.average()
+            val shift = hideShiftUs(from)
+            say("hide: line at %.1f, target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
             nudgeUs(shift)
             delay(600)
-            seen = dips(600)
+            seen = lines(600)
+            learn(from, shift, seen)
         }
+        say("hidden")
         _status.update { it.copy(phase = Phase.Locked, progress = 1f, bandVisible = false) }
+    }
+
+    private fun learn(from: Double, shiftUs: Double, after: List<Double>) {
+        if (after.size < 2 || shiftUs <= 0) return
+        val moved = after.average() - from
+        val expected = gs * shiftUs
+        if (abs(moved) < 3) return
+        val obs = moved / shiftUs
+        // Same direction and not a wrap-around: refine the estimate.
+        if (obs * gs > 0 && abs(obs) > abs(gs) * 0.4 && abs(obs) < abs(gs) * 2.5) {
+            gs = 0.5 * gs + 0.5 * obs
+            say("learn: moved %.1f px (expected %.1f); gs now %.5f".format(moved, expected, gs))
+        } else say("learn: moved %.1f px (expected %.1f); ignored".format(moved, expected))
     }
 
     /** Keep the sliver hidden until cancelled. */
@@ -273,17 +336,19 @@ class SyncEngine(
             if (now() - lastCorrection >= 5000) {
                 val secs = (now() - lastCorrection) / 1000.0
                 lastCorrection = now()
-                val shift = -holdDrift * secs / g
+                val shift = -holdDrift * secs / gs
                 if (shift > 0) nudgeUs(shift)
             }
-            val seen = dips(300)
+            val seen = lines(300)
             val visible = seen.size >= 2
             _status.update { it.copy(bandVisible = visible) }
             if (visible) {
-                var shift = BandTracker.parkShiftUs(seen.average(), hiddenTarget(), g, t / 1000.0)
-                if (shift < 0) shift += t / 1000.0
+                val from = seen.average()
+                val shift = hideShiftUs(from)
+                say("hold: line at %.1f, nudge %.0f us".format(from, shift))
                 nudgeUs(shift)
                 delay(500)
+                learn(from, shift, lines(300))
             } else delay(450)
         }
     }

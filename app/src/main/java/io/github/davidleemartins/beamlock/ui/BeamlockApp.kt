@@ -221,8 +221,13 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                     colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
                     Icon(Icons.Filled.Settings, "Settings")
                 }
-                Box(Modifier.align(Alignment.TopCenter).padding(top = 16.dp)) {
+                Column(Modifier.align(Alignment.TopCenter).padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusPill(state.recording, state.recordedSeconds, sync.phase, sync.hz)
+                    sync.hint?.let { hint ->
+                        Text(hint, Modifier.widthIn(max = 380.dp).clip(RoundedCornerShape(16.dp)).background(Bars.alpha)
+                            .padding(horizontal = 14.dp, vertical = 8.dp), color = Bars.onAlpha, fontSize = 13.sp)
+                    }
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -459,7 +464,7 @@ private fun CalibratingPanel(phase: Phase, progress: Float, drift: Double?, mix:
     val order = Phase.entries
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Locking to your CRT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Keep the phone still with the whole screen in view. About 30 seconds.",
+        Text("Hold still with the whole screen in view, on a bright plain picture (a white screen works best). About 30 seconds. Switch to your game once it's locked.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         // The wave calms down as the drift gets smaller.
         val calm = drift?.let { (kotlin.math.abs(it) / 20.0).coerceIn(0.15, 1.0).toFloat() } ?: 1f
@@ -582,6 +587,21 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
         Section("About")
         InfoRow("Version", controller.versionName, top = true)
         InfoRow("Status", "Alpha. Only tested on a Fairphone 6.")
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).clickable {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Beamlock debug log")
+                    putExtra(android.content.Intent.EXTRA_TEXT, controller.logReport())
+                }
+                ctx.startActivity(android.content.Intent.createChooser(send, "Share debug log"))
+            }.padding(16.dp)) {
+            Column {
+                Text("Share debug log")
+                Text("What the last lock attempts measured. Helps fix problems.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer).clickable { uri.openUri("$REPO/issues/new/choose") }.padding(16.dp)) {
             Column {

@@ -101,7 +101,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                 val pipe = VideoPipeline(cam.size.width, cam.size.height, bitrate = 24_000_000)
                 camera = cam; pipeline = pipe
                 cam.open(texture, pipe.inputSurface)
-                val e = SyncEngine(cam) { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }
+                log("camera ${cam.cameraId}: iso ${cam.isoRange}, sensor ${cam.sensorOrientation} deg, realtime ts ${cam.realtimeTimestamps}")
+                val e = SyncEngine(cam, { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }, ::log)
                 engine = e
                 _state.update { it.copy(cameraReady = true, cameraError = null) }
                 statusJob = scope.launch { e.status.collect { s -> _state.update { it.copy(sync = s) } } }
@@ -119,6 +120,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         if (_state.value.recording) return
         syncJob?.cancel()
         if (!first) _state.update { it.copy(relocks = it.relocks + 1) }
+        log("lock: ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}")
         syncJob = scope.launch {
             // run() only returns if locking failed; try a couple more times on our own.
             for (attempt in 1..3) {
@@ -166,7 +168,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         val hint = (cam.sensorOrientation - 90 + 360) % 360
         scope.launch {
             val err = withContext(Dispatchers.IO) {
-                pipe.startRecording(pfd.fileDescriptor, hint, period, !prefs.muted, cam.realtimeTimestamps)
+                log("record: period %.1f ns, hint $hint, audio ${!prefs.muted}".format(period))
+            pipe.startRecording(pfd.fileDescriptor, hint, period, !prefs.muted, cam.realtimeTimestamps)
             }
             if (err != null) {
                 pfd.close(); resolver.delete(uri, null, null); say(err); return@launch
@@ -206,8 +209,10 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     fun takePhoto() {
         val v = view ?: return
         if (_state.value.sync.phase != Phase.Locked) { say("Wait for the lock first."); return }
-        val bmp = v.getBitmap(1920, 1080) ?: return say("Couldn't grab the picture.")
-        val deg = 0
+        // TextureView.getBitmap() returns the camera picture without the view's landscape
+        // transform (the phone's natural, portrait way up), so grab it portrait and turn it.
+        val bmp = v.getBitmap(1080, 1920) ?: return say("Couldn't grab the picture.")
+        val deg = 270
         _state.update { it.copy(photos = it.photos + 1) }
         scope.launch(Dispatchers.IO) {
             val upright = if (deg == 0) bmp else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
@@ -229,6 +234,22 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             else if (uri != null) resolver.delete(uri, null, null)
             withContext(Dispatchers.Main) { say(if (ok) "Photo saved to Pictures/Beamlock" else "Couldn't save the photo.") }
         }
+    }
+
+    private val logText = StringBuilder()
+    private val t0 = android.os.SystemClock.uptimeMillis()
+
+    /** Add a line to the diagnostic log (kept in memory, shared from Settings). */
+    fun log(line: String) {
+        synchronized(logText) {
+            logText.append("%8.2f  ".format((android.os.SystemClock.uptimeMillis() - t0) / 1000.0)).append(line).append('\n')
+            if (logText.length > 200_000) logText.delete(0, 50_000)
+        }
+    }
+
+    fun logReport(): String = synchronized(logText) {
+        "Beamlock $versionName on ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}\n" +
+            "rate ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}\n\n" + logText
     }
 
     private fun say(msg: String) = _state.update { it.copy(message = msg) }
