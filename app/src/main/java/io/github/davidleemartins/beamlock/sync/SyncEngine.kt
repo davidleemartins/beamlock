@@ -332,8 +332,11 @@ class SyncEngine(
         apply(pattern, full)
         delay(700)
         gs = g
+        bringIntoView()
         measureSyncSensitivity()
+        bringIntoView()
         measureSyncDrift(full)
+        bringIntoView()
         val cycle = abs(gs) * t / 1000.0
         val scr = screen!!
         val hiddenPx = cycle - (scr.last - scr.first)
@@ -400,6 +403,26 @@ class SyncEngine(
             apply(fds, full)
             delay(500)
         }
+    }
+
+    /**
+     * Make sure the sliver is somewhere we can see it before relying on where it is.
+     * "No line found" can also mean it's sitting in the screen's outer margin, which
+     * isn't searched (edge glare looks like lines there) but is visible in the video;
+     * the 0.5.5 test locked like that. Step it round its cycle about a third of a
+     * screen at a time until it shows up in the searched area.
+     */
+    private suspend fun bringIntoView() {
+        if (lines(500).isNotEmpty()) return
+        val scr = screen!!
+        val stepUs = (0.3 * (scr.last - scr.first) / abs(gs)).coerceIn(300.0, t / 3000.0)
+        val steps = (t / 1000.0 / stepUs).toInt() + 1
+        for (i in 1..steps) {
+            nudgeUs(stepUs)
+            delay(200)
+            if (lines(400).isNotEmpty()) { say("found the sliver after $i step(s) of %.0f us".format(stepUs)); return }
+        }
+        say("couldn't find the sliver in a full cycle of steps")
     }
 
     /** Middle of the part of the band's cycle that never shows on screen. */
