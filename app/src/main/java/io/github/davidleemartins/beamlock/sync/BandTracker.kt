@@ -264,29 +264,33 @@ object BandTracker {
     }
 
     /**
-     * The leftover sliver at the sync exposure, found by color as well as brightness:
-     * on a bright (or nearly clipped) screen it often shows as a red/cyan line rather
-     * than a dark one. Each channel's profile is compared with its own running median
-     * (so slow shading across the screen doesn't count), and the three differences
-     * are added. Returns the line's centre inside [region], or NaN if nothing stands
-     * out by [minRise] (0-765 scale) or the bump is too wide to be the sliver.
+     * Thin lines in a screen profile, found by color as well as brightness: on a
+     * bright (or nearly clipped) screen the leftover sliver often shows as a red/cyan
+     * line rather than a dark one. Each channel is compared with its own running
+     * median (so slow shading doesn't count) and the three differences are added.
+     *
+     * Returns the centres of up to [maxLines] lines inside [region] that stand out by
+     * [minRise] (0-765 scale). Static features such as the screen's curved edge can
+     * show up here too; the caller tells them apart by whether they move when nudged.
+     * A busy picture (game graphics) returns nothing rather than a guess.
      */
-    fun findLine(
+    fun findLines(
         r: FloatArray, g: FloatArray, b: FloatArray,
         region: IntRange,
         window: Int = 12,
         minRise: Double = 24.0,
         maxWidthFraction: Double = 0.15,
-    ): Double {
+        maxLines: Int = 4,
+    ): List<Double> {
         val n = r.size
         val lo = max(0, region.first)
         val hi = min(n - 1, region.last)
-        if (hi - lo < 10) return Double.NaN
+        if (hi - lo < 10) return emptyList()
         fun highPass(p: FloatArray): DoubleArray {
             val sm = smooth(p, 1)
             return DoubleArray(n) { i ->
-                val a = max(lo, i - window); val z = min(hi, i + window)
                 if (i < lo || i > hi) 0.0 else {
+                    val a = max(lo, i - window); val z = min(hi, i + window)
                     val local = (a..z).map { sm[it] }.sorted()
                     sm[i] - local[local.size / 2]
                 }
@@ -294,19 +298,51 @@ object BandTracker {
         }
         val hr = highPass(r); val hg = highPass(g); val hb = highPass(b)
         val d = DoubleArray(n) { abs(hr[it]) + abs(hg[it]) + abs(hb[it]) }
-        var iMax = lo
-        for (i in lo..hi) if (d[i] > d[iMax]) iMax = i
-        if (d[iMax] < minRise) return Double.NaN
-        var l = iMax; var rr = iMax
-        while (l - 1 >= lo && d[l - 1] > minRise / 2) l--
-        while (rr + 1 <= hi && d[rr + 1] > minRise / 2) rr++
-        if (rr - l + 1 > (hi - lo) * maxWidthFraction) return Double.NaN
-        // A busy picture (game graphics) has many such edges; then we can't tell the
-        // sliver apart, so report nothing rather than chase picture content.
-        val busy = (lo..hi).count { (it < l || it > rr) && d[it] > minRise / 2 }
-        if (busy > (hi - lo) * 0.05) return Double.NaN
-        var ws = 0.0; var w = 0.0
-        for (i in l..rr) { ws += d[i] * i; w += d[i] }
-        return if (w > 0) ws / w else iMax.toDouble()
+        val used = BooleanArray(n)
+        val out = ArrayList<Double>()
+        val maxWidth = (hi - lo) * maxWidthFraction
+        repeat(maxLines) {
+            var iMax = -1
+            for (i in lo..hi) if (!used[i] && (iMax < 0 || d[i] > d[iMax])) iMax = i
+            if (iMax < 0 || d[iMax] < minRise) return@repeat
+            var l = iMax; var rr = iMax
+            while (l - 1 >= lo && !used[l - 1] && d[l - 1] > minRise / 2) l--
+            while (rr + 1 <= hi && !used[rr + 1] && d[rr + 1] > minRise / 2) rr++
+            for (i in max(lo, l - 3)..min(hi, rr + 3)) used[i] = true
+            if (rr - l + 1 <= maxWidth) {
+                var ws = 0.0; var w = 0.0
+                for (i in l..rr) { ws += d[i] * i; w += d[i] }
+                out += if (w > 0) ws / w else iMax.toDouble()
+            }
+        }
+        val busy = (lo..hi).count { !used[it] && d[it] > minRise / 2 }
+        if (busy > (hi - lo) * 0.05) return emptyList()
+        return out.sorted()
+    }
+
+    /** The strongest line, or NaN (see [findLines]). */
+    fun findLine(r: FloatArray, g: FloatArray, b: FloatArray, region: IntRange, minRise: Double = 24.0): Double =
+        findLines(r, g, b, region, minRise = minRise, maxLines = 1).firstOrNull() ?: Double.NaN
+
+    /**
+     * Group line positions seen over several frames into steady lines: positions
+     * within [tolerance] px are one line, which must show in at least [minFraction]
+     * of [frames]. Returns the lines' mean positions.
+     */
+    fun clusterLines(perFrame: List<List<Double>>, tolerance: Double = 4.0, minFraction: Double = 0.3): List<Double> {
+        val all = perFrame.flatten().sorted()
+        if (all.isEmpty()) return emptyList()
+        val need = max(2, (perFrame.size * minFraction).toInt())
+        val out = ArrayList<Double>()
+        var group = ArrayList<Double>()
+        for (x in all) {
+            if (group.isNotEmpty() && x - group.last() > tolerance) {
+                if (group.size >= need) out += group.average()
+                group = ArrayList()
+            }
+            group += x
+        }
+        if (group.size >= need) out += group.average()
+        return out
     }
 }

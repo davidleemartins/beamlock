@@ -69,6 +69,7 @@ class SyncEngine(
     private var awbLock = false
     private var holdDrift = 0.0
     @Volatile private var pendingManualUs = 0.0
+    private var focus: Float? = null
 
     class Failure(message: String) : Exception(message)
 
@@ -85,13 +86,20 @@ class SyncEngine(
         }
     }
 
+    /** Manual focus (diopters) or null for autofocus; applied without breaking the lock. */
+    suspend fun setFocus(diopters: Float?) {
+        focus = diopters
+        if (pattern.isNotEmpty()) try { camera.repeat(HsCamera.Shot(pattern, exposure, iso, awbLock, focus)) } catch (_: Exception) {}
+        say("focus: ${diopters ?: "auto"}")
+    }
+
     /** Move the band by a fraction of its cycle (manual slider); only ever lengthens frames. */
     fun manualMove(fraction: Double) { pendingManualUs += fraction * t / 1000.0 }
 
     private suspend fun apply(fds: List<Long>, exp: Long = exposure) {
         pattern = fds; exposure = exp
         try {
-            camera.repeat(HsCamera.Shot(fds, exp, iso, awbLock))
+            camera.repeat(HsCamera.Shot(fds, exp, iso, awbLock, focus))
         } catch (e: Exception) {
             throw Failure("The camera stopped responding (${e.message}).")
         }
@@ -134,6 +142,8 @@ class SyncEngine(
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
+        static.clear()
+        focus = null
         val half = (t / 2).roundToLong()
         val f0 = (k * t).roundToLong()
         val fps = 1e9 / (k * t)
@@ -254,17 +264,20 @@ class SyncEngine(
      * itself rather than trusted from the half-exposure band edges.
      */
     private suspend fun measureSyncSensitivity() {
-        val p0 = lines(700)
-        if (p0.size < 4) { say("sync sensitivity: no sliver visible to measure; using g"); return }
-        val a = p0.average()
+        val c0 = lines(700)
+        if (c0.isEmpty()) { say("sync sensitivity: no line visible to measure; using g"); return }
         val stepUs = (30.0 / abs(g)).coerceIn(200.0, 3000.0)
         nudgeUs(stepUs)
         delay(500)
-        val p1 = lines(600)
-        if (p1.size < 3) { say("sync sensitivity: sliver left view after %.0f us; using g".format(stepUs)); return }
-        val obs = (p1.average() - a) / stepUs
-        say("sync sensitivity: %.1f -> %.1f px after %.0f us: %.5f px/us (g %.5f)".format(a, p1.average(), stepUs, obs, g))
-        if (abs(obs) > abs(g) * 0.3 && abs(obs) < abs(g) * 3) gs = obs
+        val c1 = lines(600)
+        markStatic(c0, c1, g * stepUs)
+        val m0 = c0.filterNot { isStatic(it) }
+        val m1 = c1.filterNot { isStatic(it) }
+        say("sync sensitivity: lines $m0 -> $m1 after %.0f us".format(stepUs))
+        if (m0.size != 1 || m1.size != 1) { say("sync sensitivity: can't pair the sliver; using g"); return }
+        val obs = (m1[0] - m0[0]) / stepUs
+        say("sync sensitivity: %.5f px/us (g %.5f)".format(obs, g))
+        if (obs * g > 0 && abs(obs) > abs(g) * 0.3 && abs(obs) < abs(g) * 3) gs = obs
     }
 
     /** Middle of the part of the band's cycle that never shows on screen. */
@@ -281,36 +294,59 @@ class SyncEngine(
         return shift
     }
 
-    private suspend fun lines(durationMs: Long): List<Double> {
-        val out = ArrayList<Double>()
+    /** Positions of features that don't move when nudged (screen edge, bezel glare). */
+    private val static = ArrayList<Double>()
+
+    private fun isStatic(x: Double) = static.any { abs(it - x) <= 5 }
+
+    /** Steady lines over [durationMs], including static ones. */
+    private suspend fun allLines(durationMs: Long): List<Double> {
+        val perFrame = ArrayList<List<Double>>()
         frames(durationMs) { b ->
             val (r, gr, bl) = Profiles.channels(b, axis)
-            out += BandTracker.findLine(r, gr, bl, region!!)
+            perFrame += BandTracker.findLines(r, gr, bl, region!!)
         }
-        return out.filter { it.isFinite() }
+        return BandTracker.clusterLines(perFrame)
+    }
+
+    /** Candidate sliver positions (static features left out). */
+    private suspend fun lines(durationMs: Long): List<Double> = allLines(durationMs).filterNot { isStatic(it) }
+
+    /**
+     * Lines that were at the same place before and after a nudge that should have
+     * moved the sliver by [expectedMovePx] are not the sliver; remember them.
+     */
+    private fun markStatic(before: List<Double>, after: List<Double>, expectedMovePx: Double) {
+        if (abs(expectedMovePx) < 12) return
+        for (x in before) if (!isStatic(x) && after.any { abs(it - x) <= 3 }) {
+            static += x
+            say("static feature at %.1f (didn't move with the nudge); ignoring it".format(x))
+        }
     }
 
     /** Nudge the sliver into the hidden part of its cycle. */
     private suspend fun hide(attempts: Int) {
         var seen = lines(800)
         var tries = 0
-        while (seen.size >= 2) {
+        while (seen.isNotEmpty()) {
             if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
-            val from = seen.average()
+            val from = seen.first()
             val shift = hideShiftUs(from)
-            say("hide: line at %.1f, target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
+            say("hide: lines $seen, moving %.1f to target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
             nudgeUs(shift)
             delay(600)
-            seen = lines(600)
-            learn(from, shift, seen)
+            val after = lines(600)
+            markStatic(seen, after, gs * shift)
+            learn(from, shift, after.filterNot { isStatic(it) })
+            seen = after.filterNot { isStatic(it) }
         }
         say("hidden")
         _status.update { it.copy(phase = Phase.Locked, progress = 1f, bandVisible = false) }
     }
 
     private fun learn(from: Double, shiftUs: Double, after: List<Double>) {
-        if (after.size < 2 || shiftUs <= 0) return
-        val moved = after.average() - from
+        if (after.size != 1 || shiftUs <= 0) return
+        val moved = after[0] - from
         val expected = gs * shiftUs
         if (abs(moved) < 3) return
         val obs = moved / shiftUs
@@ -339,17 +375,19 @@ class SyncEngine(
                 val shift = -holdDrift * secs / gs
                 if (shift > 0) nudgeUs(shift)
             }
-            val seen = lines(300)
-            val visible = seen.size >= 2
+            val seen = lines(400)
+            val visible = seen.isNotEmpty()
             _status.update { it.copy(bandVisible = visible) }
             if (visible) {
-                val from = seen.average()
+                val from = seen.first()
                 val shift = hideShiftUs(from)
-                say("hold: line at %.1f, nudge %.0f us".format(from, shift))
+                say("hold: lines $seen, nudge %.0f us".format(shift))
                 nudgeUs(shift)
                 delay(500)
-                learn(from, shift, lines(300))
-            } else delay(450)
+                val after = lines(400)
+                markStatic(seen, after, gs * shift)
+                learn(from, shift, after.filterNot { isStatic(it) })
+            } else delay(400)
         }
     }
 }

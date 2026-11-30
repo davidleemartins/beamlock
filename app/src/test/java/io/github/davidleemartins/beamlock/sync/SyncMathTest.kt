@@ -132,3 +132,15 @@ class FindLineBusyTest {
         org.junit.Assert.assertTrue(BandTracker.findLine(r, r.copyOf(), r.copyOf(), 20..250).isNaN())
     }
 }
+
+class FindLinesTest {
+    @Test fun findsTwoLinesAndClusters() {
+        val n = 300
+        val r = FloatArray(n) { i -> when (i) { in 60..62 -> 120f; in 200..202 -> 150f; else -> 220f } }
+        val lines = BandTracker.findLines(r, r.copyOf(), r.copyOf(), 20..280)
+        org.junit.Assert.assertEquals(2, lines.size)
+        org.junit.Assert.assertTrue(lines[0] in 59.0..63.0 && lines[1] in 199.0..203.0)
+        val c = BandTracker.clusterLines(listOf(listOf(61.0, 201.0), listOf(62.0), listOf(60.5, 200.0), listOf(140.0)))
+        org.junit.Assert.assertEquals(2, c.size)
+    }
+}

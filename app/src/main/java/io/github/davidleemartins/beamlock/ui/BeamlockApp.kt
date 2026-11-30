@@ -241,6 +241,19 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                         locked || state.recording -> BandChip(sync.bandVisible)
                     }
                 }
+                var showSoften by remember { mutableStateOf(false) }
+                if (locked || state.recording) TextButton({ showSoften = !showSoften }, Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    colors = ButtonDefaults.textButtonColors(containerColor = if (showSoften) MaterialTheme.colorScheme.secondaryContainer else Bars.scrim,
+                        contentColor = MaterialTheme.colorScheme.onSurface)) { Text("Moiré") }
+                if (showSoften && (locked || state.recording)) {
+                    var soften by remember { mutableFloatStateOf(prefs.soften) }
+                    Column(Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).width(260.dp)
+                        .clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(if (soften <= 0.01f) "Moiré reduction: off (sharp)" else "Moiré reduction: soften focus ${(soften * 100).roundToInt()}%",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Slider(soften, { soften = it }, onValueChangeFinished = { controller.setSoften(if (soften < 0.03f) 0f else soften) })
+                    }
+                }
                 if (locked || state.recording) Text(
                     if (photoMode) "Photo · 1080p" else "1080p · ${fpsLabel(hz, halfRate)}",
                     Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(Bars.scrim)

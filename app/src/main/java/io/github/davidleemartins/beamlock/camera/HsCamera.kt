@@ -43,6 +43,8 @@ class HsCamera(context: Context) {
         val exposureNs: Long,
         val iso: Int,
         val awbLock: Boolean,
+        /** Manual focus in diopters; null keeps autofocus. */
+        val focusDiopters: Float? = null,
     )
 
     private val manager = context.getSystemService(CameraManager::class.java)
@@ -70,6 +72,10 @@ class HsCamera(context: Context) {
         private set
     @Volatile var failures = 0L
         private set
+    /** Focus distance (diopters) of the latest frame. */
+    @Volatile var lastFocus: Float? = null
+        private set
+    val minFocusDiopters: Float
 
     init {
         val id = manager.cameraIdList.firstOrNull { id ->
@@ -88,12 +94,16 @@ class HsCamera(context: Context) {
         val iso = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(100, 1600)
         isoRange = iso.lower..iso.upper
         sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        minFocusDiopters = characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         realtimeTimestamps = characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
             CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
     }
 
     private val callback = object : CameraCaptureSession.CaptureCallback() {
-        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) { frames++ }
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            frames++
+            result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocus = it }
+        }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) { failures++ }
     }
 
@@ -155,6 +165,10 @@ class HsCamera(context: Context) {
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, s.exposureNs)
             set(CaptureRequest.SENSOR_FRAME_DURATION, frameDurationNs)
             set(CaptureRequest.SENSOR_SENSITIVITY, s.iso)
+            s.focusDiopters?.let {
+                set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
+            }
         }
         return hs.createHighSpeedRequestList(b.build())
     }

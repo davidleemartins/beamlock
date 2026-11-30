@@ -52,6 +52,10 @@ class Prefs(context: Context) {
     var photoMode: Boolean
         get() = p.getBoolean("photoMode", false)
         set(v) = p.edit().putBoolean("photoMode", v).apply()
+    /** Moiré reduction: 0 = sharp (autofocus), 1 = most softened. */
+    var soften: Float
+        get() = p.getFloat("soften", 0f)
+        set(v) = p.edit().putFloat("soften", v).apply()
     var wallpaperColors: Boolean
         get() = p.getBoolean("wallpaperColors", false)
         set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
@@ -105,7 +109,15 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                 val e = SyncEngine(cam, { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }, ::log)
                 engine = e
                 _state.update { it.copy(cameraReady = true, cameraError = null) }
-                statusJob = scope.launch { e.status.collect { s -> _state.update { it.copy(sync = s) } } }
+                statusJob = scope.launch {
+                    var wasLocked = false
+                    e.status.collect { s ->
+                        _state.update { it.copy(sync = s) }
+                        val locked = s.phase == Phase.Locked
+                        if (locked && !wasLocked) { baseFocus = cam.lastFocus; if (prefs.soften > 0f) applySoften() }
+                        wasLocked = locked
+                    }
+                }
                 relock(first = true)
             } catch (e: Exception) {
                 Log.e("Controller", "start", e)
@@ -142,6 +154,24 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     }
 
     fun moveBand(fraction: Double) = engine?.manualMove(fraction)
+
+    private var baseFocus: Float? = null
+
+    /** Soften focus slightly so the CRT's dot pattern can't beat against the sensor. */
+    fun setSoften(v: Float) {
+        prefs.soften = v
+        if (_state.value.sync.phase == Phase.Locked) applySoften()
+    }
+
+    private fun applySoften() {
+        val e = engine ?: return
+        val cam = camera ?: return
+        val v = prefs.soften
+        val base = baseFocus ?: cam.lastFocus
+        val target = if (v <= 0f || base == null || cam.minFocusDiopters <= 0f) null
+            else (base + v * 1.0f).coerceAtMost(cam.minFocusDiopters) // up to 1 diopter nearer
+        scope.launch { e.setFocus(target) }
+    }
 
     fun toggleRecording() {
         if (_state.value.recording) stopRecording() else startRecording()
