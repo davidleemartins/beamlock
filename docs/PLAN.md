@@ -57,6 +57,22 @@ analysis/         Preview frame access (GPU readback / ImageReader where allowed
 - **Recording pipeline**: camera → recorder surface (MediaCodec input) with timestamps rewritten from
   frame count × calibrated frame length; mic audio via AudioRecord → AAC.
 
+## Where we left off (2026-11-30, alpha 0.7.3)
+
+- **Built and working on the Fairphone 6:** Ready-button lock, 60/30 fps, recording with mic audio and
+  even timestamps, photos, focus panel (Auto, manual, moiré reduction), touch-and-hold refocus, camera
+  check with device report, how-to guide, last-clip thumbnail, volume-key shutter, video quality,
+  debug log, accessibility pass. Landscape only.
+- **Main open problem:** the leftover line still shows up now and then in longer recordings, and
+  locking needs a plain bright picture. Next session with the TV starts here:
+  [SYNC-NOTES.md](SYNC-NOTES.md) (phase model from frame timings; flat-field locking on any picture).
+- **Not yet tested:** PVM and VGA monitor (first rates above ~60 Hz); 2-minute M1 run.
+- **Later / needs other hardware:** refresh-rate detection (M3), a 30 fps mode for phones without
+  high-speed video, rotating icons. F-Droid is deliberately far off.
+- Build/test loop: push to main → GitHub Actions builds →
+  https://github.com/davidleemartins/beamlock/releases/download/latest/beamlock.apk → `adb install -r`.
+***REMOVED***
+
 ## Milestones
 
 Each milestone ends with an installable pre-release.
