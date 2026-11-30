@@ -71,7 +71,6 @@ analysis/         Preview frame access (GPU readback / ImageReader where allowed
   high-speed video, rotating icons. F-Droid is deliberately far off.
 - Build/test loop: push to main → GitHub Actions builds →
   https://github.com/davidleemartins/beamlock/releases/download/latest/beamlock.apk → `adb install -r`.
-***REMOVED***
 
 ## Milestones
 
@@ -82,7 +81,6 @@ Each milestone ends with an installable pre-release.
   recording state, setup test, settings, first-run alpha notice.
 - App icon concept.
 - **Done when:** the design direction is approved. **Approved 2026-11-29.**
-***REMOVED***
 - Decisions:
   - Dark theme only. Default palette from the color bars on neutral graphite: cyan primary, green only
     for "Locked"/done, yellow and magenta accents, red record. Optional wallpaper (dynamic) colors.
