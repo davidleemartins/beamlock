@@ -56,6 +56,10 @@ class Prefs(context: Context) {
     var soften: Float
         get() = p.getFloat("soften", 0f)
         set(v) = p.edit().putFloat("soften", v).apply()
+    /** Start locking only when the user taps Ready (default), instead of by itself once a CRT is seen. */
+    var manualStart: Boolean
+        get() = !p.getBoolean("autoStart", false)
+        set(v) = p.edit().putBoolean("autoStart", !v).apply()
     var wallpaperColors: Boolean
         get() = p.getBoolean("wallpaperColors", false)
         set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
@@ -143,7 +147,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         log("lock: ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}, wait for CRT $first")
         syncJob = scope.launch {
             // run() only returns if locking failed; try once more on our own, then wait for the user.
-            e.run(prefs.hz, prefs.halfRate, waitForCrt = first)
+            e.run(prefs.hz, prefs.halfRate, waitForCrt = first, manualStart = prefs.manualStart)
             say("Couldn't lock (${e.status.value.error}). Trying again…")
             delay(2000)
             e.run(prefs.hz, prefs.halfRate, waitForCrt = false)
@@ -181,7 +185,17 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         scope.launch {
             e.setFocus(null)
             say("Focusing…")
-            delay(1500)
+            // Wait for autofocus to settle (up to 4 s) rather than locking mid-hunt.
+            delay(400)
+            val until = android.os.SystemClock.uptimeMillis() + 4000
+            var settled = 0
+            while (android.os.SystemClock.uptimeMillis() < until && settled < 3) {
+                val st = cam.afState
+                settled = if (st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
+                    st == android.hardware.camera2.CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED) settled + 1 else 0
+                delay(150)
+            }
+            log("refocus: af state ${cam.afState}, focus ${cam.lastFocus}")
             baseFocus = cam.lastFocus
             applySoften()
             say("Focus locked")

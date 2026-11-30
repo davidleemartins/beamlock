@@ -27,6 +27,8 @@ data class SyncStatus(
     val periodNs: Double? = null,
     /** Advice for the user, e.g. to move back. */
     val hint: String? = null,
+    /** While searching: how many sweeps in a row have seen a CRT (0 = none in view). */
+    val crtSeen: Int = 0,
 )
 
 /**
@@ -76,18 +78,25 @@ class SyncEngine(
     private fun set(phase: Phase, progress: Float) = _status.update { it.copy(phase = phase, progress = progress) }
 
     /** Calibrate, hide, then hold until cancelled. */
-    suspend fun run(hz: Double, halfRate: Boolean, waitForCrt: Boolean) {
+    suspend fun run(hz: Double, halfRate: Boolean, waitForCrt: Boolean, manualStart: Boolean = false) {
         _status.value = SyncStatus(hz = hz, phase = if (waitForCrt) Phase.Searching else Phase.Starting)
         try {
-            if (waitForCrt) search(hz, halfRate)
+            if (waitForCrt) search(hz, halfRate, manualStart)
             calibrate(hz, halfRate)
             hold()
         } catch (e: Failure) {
+            say("failed: ${e.message}")
             _status.update { it.copy(phase = Phase.Failed, error = e.message) }
         }
     }
 
     @Volatile private var skipSearch = false
+
+    /**
+     * Frame-duration offset that sweeps the band across about 60% of its cycle per
+     * second, whatever the frame rate (at half rate each frame must step twice as far).
+     */
+    private fun sweepOffsetNs(): Long = (0.6 * t * (k * t / 1e9)).roundToLong()
 
     /** Stop waiting for a CRT and start locking now. */
     fun lockNow() { skipSearch = true }
@@ -113,18 +122,19 @@ class SyncEngine(
      * (or columns) is sometimes lit and sometimes dark. Ordinary scenes don't do that.
      * Two sweeps in a row must agree, so waving the phone past a lamp doesn't count.
      */
-    private suspend fun search(hz: Double, halfRate: Boolean) {
+    private suspend fun search(hz: Double, halfRate: Boolean, manualStart: Boolean) {
         skipSearch = false
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
         val half = (t / 2).roundToLong()
-        val off = (k * t).roundToLong() + 100_000
+        val off = (k * t).roundToLong() + sweepOffsetNs()
         iso = 400.coerceIn(camera.isoRange)
         awbLock = false
         focus = null
         apply(listOf(off), half)
         var last: IntRange? = null
         var lastAxis = -1
+        var streak = 0
         while (!skipSearch) {
             var bright = Double.NaN
             frames(100) { b -> bright = SyncMath.percentile(Profiles.luma(b), 0.99) }
@@ -143,13 +153,16 @@ class SyncEngine(
             if (found != null) {
                 val (ax, reg) = found
                 val prev = last
-                if (prev != null && ax == lastAxis) {
-                    val overlap = (minOf(prev.last, reg.last) - maxOf(prev.first, reg.first)).toDouble() /
-                        maxOf(prev.last - prev.first, reg.last - reg.first)
-                    if (overlap > 0.7) { say("search: CRT seen (axis $ax, $reg)"); return }
-                }
+                val steady = prev != null && ax == lastAxis &&
+                    (minOf(prev.last, reg.last) - maxOf(prev.first, reg.first)).toDouble() /
+                    maxOf(prev.last - prev.first, reg.last - reg.first) > 0.7
+                streak = if (steady) streak + 1 else 1
+                _status.update { it.copy(crtSeen = streak) }
+                // Automatic start: the same screen in 3 sweeps in a row (about 5 s held still),
+                // so it doesn't start while you're still setting up.
+                if (!manualStart && streak >= 3) { say("search: CRT seen and steady (axis $ax, $reg)"); return }
                 last = reg; lastAxis = ax
-            } else { last = null; lastAxis = -1 }
+            } else { last = null; lastAxis = -1; streak = 0; _status.update { it.copy(crtSeen = 0) } }
         }
         say("search: skipped by the user")
     }
@@ -239,7 +252,7 @@ class SyncEngine(
 
         // 2. Sweep to find the screen.
         set(Phase.FindingScreen, 0.12f)
-        apply(listOf(f0 + 100_000), half)
+        apply(listOf(f0 + sweepOffsetNs()), half)
         delay(300)
         var maxR: FloatArray? = null; var minR: FloatArray? = null
         var maxC: FloatArray? = null; var minC: FloatArray? = null
@@ -263,13 +276,14 @@ class SyncEngine(
 
         // 3. Two-point drift measurement.
         set(Phase.MeasuringDrift, 0.22f)
-        val delta = 20_000L
+        // At half rate each µs of frame duration drifts half as fast, so step twice as far.
+        val delta = 20_000L * k
         apply(listOf(f0), half); delay(400)
         val s0 = measure(2500).pxPerSec
         set(Phase.MeasuringDrift, 0.32f)
         apply(listOf(f0 + delta), half); delay(400)
         val s1 = measure(2500).pxPerSec
-        if (abs(s1 - s0) < 8.0) throw Failure("The band didn't respond to timing changes. Check the refresh rate and that the whole screen is in view.")
+        if (abs(s1 - s0) < 8.0 / k) throw Failure("The band didn't respond to timing changes. Check the refresh rate and that the whole screen is in view.")
         g = BandTracker.pxPerMicrosecond(s0, s1, delta, fps)
         say("two-point: f0 %d ns s0 %+.2f, +20us s1 %+.2f px/s; g %.5f px/us".format(f0, s0, s1, g))
         val fStar = BandTracker.zeroDriftFrameDuration(f0, s0, delta, s1)
@@ -282,7 +296,7 @@ class SyncEngine(
         val n = 20
         var mixed: List<Long>? = null
         var sA = 0.0; var sB = 0.0; var fA = 0L; var fB = 0L
-        for ((i, off) in listOf(6_000L, 12_000L, 24_000L).withIndex()) {
+        for ((i, off) in listOf(6_000L * k, 12_000L * k, 24_000L * k).withIndex()) {
             fA = (fStar - off).roundToLong(); fB = (fStar + off).roundToLong()
             set(Phase.MatchingTiming, 0.42f + i * 0.04f)
             apply(listOf(fA), half); delay(400); sA = measure(2000).pxPerSec
@@ -398,6 +412,7 @@ class SyncEngine(
         var tries = 0
         while (seen.isNotEmpty()) {
             if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
+            lastVerify = 0
             val from = verify(seen.first())
             if (from == null) { seen = seen.drop(1).filterNot { isStatic(it) }; continue }
             val shift = hideShiftUs(from)
@@ -431,13 +446,25 @@ class SyncEngine(
      * small nudge (about 15 px) must move it. Edges and glare stay put; those are
      * marked static. Returns the sliver's new position, or null if it wasn't the sliver.
      */
+    private var lastVerify = 0L
+
     private suspend fun verify(x: Double): Double? {
+        // Edges and bezel glare shift a little when the phone moves or focus changes;
+        // treat a line close to a known static feature near the screen's edge as that feature.
+        val scr = screen!!
+        val edge = (scr.last - scr.first) * 0.12
+        if ((x < scr.first + edge || x > scr.last - edge) && static.any { abs(it - x) <= 20 }) return null
+        // Each test nudge shifts the sliver a little; don't let repeated checks add up.
+        if (now() - lastVerify < 3000) return null
+        lastVerify = now()
         val smallUs = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
         nudgeUs(smallUs)
         delay(400)
         val after = allLines(400)
         if (after.any { abs(it - x) <= 3 }) {
             static += x
+            // Undo the test nudge: a further (period - test) brings the sliver back exactly.
+            nudgeUs(t / 1000.0 - smallUs)
             say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
             return null
         }

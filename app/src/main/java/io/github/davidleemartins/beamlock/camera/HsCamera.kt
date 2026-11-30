@@ -72,6 +72,9 @@ class HsCamera(context: Context) {
         private set
     @Volatile var failures = 0L
         private set
+    /** Autofocus state of the latest frame (CaptureResult.CONTROL_AF_STATE). */
+    @Volatile var afState: Int? = null
+        private set
     /** Focus distance (diopters) of the latest frame. */
     @Volatile var lastFocus: Float? = null
         private set
@@ -103,6 +106,7 @@ class HsCamera(context: Context) {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             frames++
             result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocus = it }
+            afState = result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE)
         }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) { failures++ }
     }
