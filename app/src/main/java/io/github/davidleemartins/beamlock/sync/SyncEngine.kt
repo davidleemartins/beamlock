@@ -70,6 +70,7 @@ class SyncEngine(
     private var iso = 400
     private var awbLock = false
     private var holdDrift = 0.0
+    private var mixA = 0.0; private var mixB = 0.0; private var mixFA = 0L; private var mixFB = 0L; private var mixCount = 0
     @Volatile private var pendingManualUs = 0.0
     private var focus: Float? = null
 
@@ -320,6 +321,7 @@ class SyncEngine(
             count = (count + SyncMath.mixStep(sA, sB, want)).coerceIn(0, n)
         }
         holdDrift = drift
+        mixA = sA; mixB = sB; mixFA = fA; mixFB = fB; mixCount = count
         val avg = pattern.average()
         _status.update { it.copy(periodNs = avg / k) }
 
@@ -331,6 +333,7 @@ class SyncEngine(
         delay(700)
         gs = g
         measureSyncSensitivity()
+        measureSyncDrift(full)
         val cycle = abs(gs) * t / 1000.0
         val scr = screen!!
         val hiddenPx = cycle - (scr.last - scr.first)
@@ -361,6 +364,42 @@ class SyncEngine(
         val obs = (m1[0] - m0[0]) / stepUs
         say("sync sensitivity: %.5f px/us (g %.5f)".format(obs, g))
         if (obs * g > 0 && abs(obs) > abs(g) * 0.3 && abs(obs) < abs(g) * 3) gs = obs
+    }
+
+    /**
+     * The drift that matters is the sliver's, at the sync exposure, and the hold
+     * corrects it blind over game graphics for minutes. A 3 s measurement of the
+     * half-exposure band edge is only good to about ±1 px/s, which over two minutes
+     * walks the sliver out of hiding (seen in the 0.5.3 test at ~1:35). So, while the
+     * sliver is still visible, follow it for 8 s; if it drifts the wrong way for
+     * lengthening to correct, move the mix one step and measure again.
+     */
+    private suspend fun measureSyncDrift(full: Long) {
+        repeat(2) { attempt ->
+            val pts = ArrayList<Pair<Double, Double>>()
+            val start = now()
+            var tracked: Double? = null
+            while (now() - start < 8000) {
+                val c = lines(300)
+                val pick = if (tracked == null) c.singleOrNull() else c.minByOrNull { abs(it - tracked!!) }?.takeIf { abs(it - tracked!!) < 25 }
+                if (pick != null) { tracked = pick; pts += (now() - start) / 1000.0 to pick }
+            }
+            if (pts.size < 10 || pts.last().first - pts.first().first < 4.0) {
+                say("sync drift: couldn't follow the sliver (${pts.size} points); keeping %+.2f px/s".format(holdDrift)); return
+            }
+            val mt = pts.map { it.first }.average(); val mp = pts.map { it.second }.average()
+            val slope = pts.sumOf { (it.first - mt) * (it.second - mp) } / pts.sumOf { (it.first - mt) * (it.first - mt) }
+            say("sync drift: %+.2f px/s over %.1f s (%d points; half-exposure estimate %+.2f)".format(slope, pts.last().first - pts.first().first, pts.size, holdDrift))
+            holdDrift = slope
+            _status.update { it.copy(driftPxPerSec = slope) }
+            val want = SyncMath.desiredDriftSign(gs)
+            if (slope * want >= 0 || abs(slope) < 0.15 || attempt == 1) return
+            mixCount = (mixCount + SyncMath.mixStep(mixA, mixB, want)).coerceIn(0, 20)
+            val fds = BandTracker.spread(mixCount, 20).map { if (it) mixFB else mixFA }
+            say("sync drift: wrong way for lengthening; mix now $mixCount/20")
+            apply(fds, full)
+            delay(500)
+        }
     }
 
     /** Middle of the part of the band's cycle that never shows on screen. */
