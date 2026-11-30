@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Test app (crt-probe)
+    url: https://github.com/davidleemartins/crt-probe
+    about: The measurement app used to develop Beamlock's sync techniques.

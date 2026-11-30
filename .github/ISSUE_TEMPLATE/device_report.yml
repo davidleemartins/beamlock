@@ -1,0 +1,73 @@
+name: Device report
+description: Tell us how Beamlock (or crt-probe) works on your phone. This is the most useful report during the alpha.
+title: "[Device] <phone model>, Android <version>"
+labels: ["device report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Beamlock is alpha and has only been tested on a Fairphone 6, so every phone helps.
+        Reports from phones where it **doesn't** work are just as useful as ones where it does.
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: e.g. Pixel 9, Galaxy S24, Fairphone 6
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version (and ROM, if not stock)
+      placeholder: e.g. Android 16, stock / GrapheneOS / LineageOS 23
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App and version
+      description: Shown at the top of the results / in Settings → About.
+      placeholder: e.g. Beamlock 0.1.0-alpha, crt-probe 0.10.0
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Setup test summary
+      description: Paste the summary from the setup test (Beamlock) or summary.txt (crt-probe).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: normal
+    attributes:
+      label: Normal mode (up to 30 fps) – did the band stay hidden?
+      options:
+        - "Yes"
+        - Partly (comes back / drifts)
+        - "No"
+        - Didn't try
+    validations:
+      required: true
+  - type: dropdown
+    id: highspeed
+    attributes:
+      label: High-speed sync (60 fps) – did the band stay hidden?
+      options:
+        - "Yes"
+        - Partly (comes back / drifts)
+        - "No"
+        - Not offered on this phone
+        - Didn't try
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: CRT and source
+      placeholder: e.g. Sony PVM-14L5, MiSTer NES core (60.10 Hz)
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: Glitches, green frames, crashes, a short clip link, etc.
