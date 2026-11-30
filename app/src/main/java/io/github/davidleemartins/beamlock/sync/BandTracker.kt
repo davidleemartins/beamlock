@@ -281,11 +281,23 @@ object BandTracker {
         minRise: Double = 24.0,
         maxWidthFraction: Double = 0.15,
         maxLines: Int = 4,
-    ): List<Double> {
+    ): List<Double> = scanLines(r, g, b, region, window, minRise, maxWidthFraction, maxLines).lines
+
+    /** Lines found, and whether the picture was too busy to tell (then [lines] is empty). */
+    data class Scan(val lines: List<Double>, val busy: Boolean)
+
+    fun scanLines(
+        r: FloatArray, g: FloatArray, b: FloatArray,
+        region: IntRange,
+        window: Int = 12,
+        minRise: Double = 24.0,
+        maxWidthFraction: Double = 0.15,
+        maxLines: Int = 4,
+    ): Scan {
         val n = r.size
         val lo = max(0, region.first)
         val hi = min(n - 1, region.last)
-        if (hi - lo < 10) return emptyList()
+        if (hi - lo < 10) return Scan(emptyList(), false)
         fun highPass(p: FloatArray): DoubleArray {
             val sm = smooth(p, 1)
             return DoubleArray(n) { i ->
@@ -316,8 +328,8 @@ object BandTracker {
             }
         }
         val busy = (lo..hi).count { !used[it] && d[it] > minRise / 2 }
-        if (busy > (hi - lo) * 0.05) return emptyList()
-        return out.sorted()
+        if (busy > (hi - lo) * 0.05) return Scan(emptyList(), true)
+        return Scan(out.sorted(), false)
     }
 
     /** The strongest line, or NaN (see [findLines]). */

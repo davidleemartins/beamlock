@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, sync-v2]
   workflow_dispatch:
 
 permissions:
@@ -36,16 +36,18 @@ jobs:
           name: beamlock-apk
           path: beamlock.apk
 
-      # One rolling pre-release, so this link always has the newest alpha build:
+      # One rolling pre-release per branch: main publishes to "latest", other branches to a
+      # tag named after the branch, e.g.
       # https://github.com/<owner>/<repo>/releases/download/latest/beamlock.apk
+      # https://github.com/<owner>/<repo>/releases/download/sync-v2/beamlock.apk
       - name: Publish alpha pre-release
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest beamlock.apk \
+          TAG=$([ "$GITHUB_REF_NAME" = "main" ] && echo latest || echo "$GITHUB_REF_NAME")
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" beamlock.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Beamlock $VERSION (alpha, $(echo "$GITHUB_SHA" | cut -c1-7))" \

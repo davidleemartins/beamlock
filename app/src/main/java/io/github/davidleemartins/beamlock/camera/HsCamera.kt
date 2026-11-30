@@ -79,6 +79,10 @@ class HsCamera(context: Context) {
     fun timestampsSnapshot(): List<Long> = synchronized(timestamps) { timestamps.toList() }
     fun clearTimestamps() = synchronized(timestamps) { timestamps.clear() }
 
+    /** Frame duration the camera reports for the latest frame (ns). */
+    @Volatile var lastFrameDuration: Long? = null
+        private set
+
     /** Autofocus state of the latest frame (CaptureResult.CONTROL_AF_STATE). */
     @Volatile var afState: Int? = null
         private set
@@ -123,6 +127,7 @@ class HsCamera(context: Context) {
             }
             result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocus = it }
             afState = result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE)
+            result.get(android.hardware.camera2.CaptureResult.SENSOR_FRAME_DURATION)?.let { lastFrameDuration = it }
         }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) { failures++ }
     }

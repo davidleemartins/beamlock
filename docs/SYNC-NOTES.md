@@ -26,6 +26,10 @@ Read this before touching `sync/SyncEngine.kt` again.
 | 0.5.5 | Visible from the start | Sliver sat in the unsearched outer margin; "none found" taken as hidden | `bringIntoView()` before measuring/hiding |
 | 0.5.6 | Brief appearances every ~40–50 s | See below | Open |
 
+> **Update (sync-v2 branch):** see [research/line-problem.md](research/line-problem.md) for the overnight
+> simulation, findings and changes (phase tracker, finer mix, robust sensitivity, picture-independent
+> band speed and probing).
+
 ## Likely causes of what's left
 
 1. **Sensitivity (px per µs) is uncertain.** Half-exposure `g` and the sync-exposure measurement

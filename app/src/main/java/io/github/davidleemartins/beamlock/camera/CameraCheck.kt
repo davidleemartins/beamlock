@@ -137,6 +137,36 @@ object CameraCheck {
         }
     }
 
+    /**
+     * Research probe: does the camera move frame duration in steps, and does it report the
+     * duration it really used? Asks for 16,639 µs + 0..20 µs in 2 µs steps and records the
+     * reported duration and the measured frame interval for each. If reported values track
+     * the real steps, Beamlock can compute drift from them instead of measuring it on a
+     * plain picture (see docs/research/line-problem.md).
+     */
+    suspend fun durationSteps(camera: HsCamera): Item {
+        val base = 16_639_000L
+        val rows = ArrayList<String>()
+        val reported = ArrayList<Long>()
+        for (i in 0..10) {
+            val fd = base + i * 2_000L
+            camera.repeat(HsCamera.Shot(listOf(fd), 8_000_000L, 400.coerceIn(camera.isoRange), awbLock = false))
+            delay(250)
+            camera.clearTimestamps()
+            delay(500)
+            val ts = camera.timestampsSnapshot()
+            val gaps = ts.zipWithNext { a, b -> (b - a).toDouble() }.filter { it > 0 }.sorted()
+            val med = if (gaps.isEmpty()) Double.NaN else gaps[gaps.size / 2]
+            val per = if (abs(med / (2 * fd) - 1) < 0.01) med / 2 else med
+            val rep = camera.lastFrameDuration ?: -1
+            reported += rep
+            rows += "%.1f→%s µs (measured %.2f)".format(fd / 1000.0, if (rep > 0) "%.1f".format(rep / 1000.0) else "?", per / 1000.0)
+        }
+        val distinct = reported.filter { it > 0 }.distinct().size
+        return Item("Frame duration steps (research)", Result.Pass,
+            "$distinct distinct reported values for 11 requests 2 µs apart: " + rows.joinToString("; "))
+    }
+
     fun reportText(versionName: String, items: List<Item>, dump: String): String = buildString {
         appendLine("Beamlock $versionName camera check")
         appendLine("${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.DISPLAY}")
