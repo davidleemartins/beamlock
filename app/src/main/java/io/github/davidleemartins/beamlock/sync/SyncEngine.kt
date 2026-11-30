@@ -220,7 +220,7 @@ class SyncEngine(
 
     private suspend fun measure(durationMs: Long): BandTracker.Slope =
         BandTracker.slope(sample(durationMs))
-            ?: throw Failure("Lost track of the band. Keep the whole CRT screen in view, with a bright picture.")
+            ?: throw Failure("Lost track of the band. Lock on a plain, bright picture (a white or light screen) with the whole CRT in view, then switch to your game.")
 
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
@@ -272,7 +272,7 @@ class SyncEngine(
         axis = if (vR >= vC) 0 else 1
         val maxP = if (axis == 0) mr else mc
         region = BandTracker.screenRegion(maxP, 0.04)
-            ?: throw Failure("Couldn't find the CRT screen. It should be bright and fill a good part of the picture.")
+            ?: throw Failure("Couldn't find the CRT screen. Show a plain, bright picture (a white or light screen) and get the whole CRT in view.")
         screen = BandTracker.screenRegion(maxP, 0.0)
         say("sweep: axis $axis of ${maxP.size} px, screen ${screen}, search ${region}; iso $iso")
 
@@ -285,7 +285,7 @@ class SyncEngine(
         set(Phase.MeasuringDrift, 0.32f)
         apply(listOf(f0 + delta), half); delay(400)
         val s1 = measure(2500).pxPerSec
-        if (abs(s1 - s0) < 8.0 / k) throw Failure("The band didn't respond to timing changes. Check the refresh rate and that the whole screen is in view.")
+        if (abs(s1 - s0) < 8.0 / k) throw Failure("The band didn't respond to timing changes. Lock on a plain, bright picture (a white or light screen), not game graphics, and check the refresh rate.")
         g = BandTracker.pxPerMicrosecond(s0, s1, delta, fps)
         say("two-point: f0 %d ns s0 %+.2f, +20us s1 %+.2f px/s; g %.5f px/us".format(f0, s0, s1, g))
         val fStar = BandTracker.zeroDriftFrameDuration(f0, s0, delta, s1)

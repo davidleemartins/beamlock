@@ -60,9 +60,20 @@ class Prefs(context: Context) {
     var lastMedia: String?
         get() = p.getString("lastMedia", null)
         set(v) = p.edit().putString("lastMedia", v).apply()
+    var quality: String
+        get() = p.getString("quality", Quality.High.name)!!
+        set(v) = p.edit().putString("quality", v).apply()
     var wallpaperColors: Boolean
         get() = p.getBoolean("wallpaperColors", false)
         set(v) = p.edit().putBoolean("wallpaperColors", v).apply()
+}
+
+/** Video bitrate choices (H.264 1080p). */
+enum class Quality(val label: String, val bitrate: Int, val about: String) {
+    Standard("Standard", 16_000_000, "16 Mbps · about 120 MB a minute"),
+    High("High", 24_000_000, "24 Mbps · about 180 MB a minute"),
+    Max("Maximum", 40_000_000, "40 Mbps · about 300 MB a minute");
+    companion object { fun of(name: String) = entries.firstOrNull { it.name == name } ?: High }
 }
 
 data class UiState(
@@ -150,7 +161,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         scope.launch {
             try {
                 val cam = withContext(Dispatchers.Default) { HsCamera(context) }
-                val pipe = VideoPipeline(cam.size.width, cam.size.height, bitrate = 24_000_000)
+                val pipe = VideoPipeline(cam.size.width, cam.size.height, bitrate = Quality.of(prefs.quality).bitrate)
                 camera = cam; pipeline = pipe
                 cam.onLost = { why ->
                     scope.launch {
@@ -202,6 +213,14 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     fun surfaceGone() {
         stop()
         view = null
+    }
+
+    /** New video quality: restart the camera (and encoder) unless recording. */
+    fun setQuality(q: Quality) {
+        prefs.quality = q.name
+        if (_state.value.recording || camera == null) return
+        stop()
+        scope.launch { delay(400); resume() }
     }
 
     /** Volume keys: take a photo or start/stop recording. Returns true if handled. */

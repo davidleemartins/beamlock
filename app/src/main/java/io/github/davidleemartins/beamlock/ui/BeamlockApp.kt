@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.davidleemartins.beamlock.Controller
+import io.github.davidleemartins.beamlock.Quality
 import io.github.davidleemartins.beamlock.sync.Phase
 import io.github.davidleemartins.beamlock.sync.Presets
 import kotlin.math.roundToInt
@@ -513,19 +514,24 @@ private fun FocusPanel(controller: Controller, focus: Float?, minFocus: Float, m
         mutableFloatStateOf(if (focus == null || minFocus <= 0f) 0f else kotlin.math.sqrt((focus / minFocus).coerceIn(0f, 1f)))
     }
     fun label(d: Float) = if (d < 0.05f) "∞" else if (1 / d >= 1) "%.1f m".format(1 / d) else "%.0f cm".format(100 / d)
-    Column(modifier.width(280.dp).clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(modifier.width(300.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f))
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (minFocus > 0f) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Focus ${label(pos * pos * minFocus)}", Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ controller.refocus() }) { Text("Auto") }
+                Text("Focus", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(label(pos * pos * minFocus), style = osd(MaterialTheme.colorScheme.primary, 14))
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton({ controller.refocus() }, Modifier.height(36.dp)) { Text("Auto", fontSize = 13.sp) }
             }
             Slider(pos, { pos = it }, onValueChangeFinished = { controller.setManualFocus(pos * pos * minFocus) })
         } else Text("This camera has a fixed focus.", fontSize = 13.sp)
-        Text(if (soften <= 0.01f) "Moiré reduction: off" else "Moiré reduction: ${(soften * 100).roundToInt()}%",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Moiré reduction", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Text(if (soften <= 0.01f) "OFF" else "${(soften * 100).roundToInt()}%", style = osd(MaterialTheme.colorScheme.primary, 14))
+        }
         Slider(soften, { soften = it }, onValueChangeFinished = { controller.setSoften(if (soften < 0.03f) 0f else soften) })
-        Text("Tip: touch and hold the picture to focus again.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Softens focus a little so the screen's dot pattern can't clash with the camera. Touch and hold the picture to refocus.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -667,7 +673,23 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
         Section("Look")
         SwitchRow("Wallpaper colors", "Use your wallpaper's colors instead of the color-bar palette", wallpaperColors, top = true, bottom = true, onChange = setWallpaperColors)
         Section("Recording")
-        InfoRow("Saved to", "Movies/Beamlock", top = true)
+        var quality by remember { mutableStateOf(Quality.of(prefs.quality)) }
+        Column(Modifier.fillMaxWidth().clip(rowShape(true, false)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Video quality")
+            Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                Quality.entries.forEachIndexed { i, q ->
+                    ToggleButton(quality == q, { quality = q; controller.setQuality(q) }, Modifier.weight(1f),
+                        shapes = when (i) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            Quality.entries.size - 1 -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        }) { Text(q.label, fontSize = 13.sp) }
+                }
+            }
+            Text(quality.about, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        InfoRow("Saved to", "Movies/Beamlock")
         InfoRow("Format", "1080p H.264, AAC audio")
         InfoRow("Photos", "Pictures/Beamlock, 1080p JPEG", bottom = true)
         Section("About")
@@ -688,6 +710,13 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
                 Text("What the last lock attempts measured. Helps fix problems.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).clickable { uri.openUri(REPO) }.padding(16.dp)) {
+            Column {
+                Text("Source code")
+                Text("github.com/davidleemartins/beamlock · GPL-3.0", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer).clickable { uri.openUri("$REPO/issues/new/choose") }.padding(16.dp)) {
             Column {
@@ -696,7 +725,7 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Beamlock is free software under the GPL-3.0. Not affiliated with CRT Sync Camera, which inspired it.",
+        Text("Beamlock is free software under the GPL-3.0. It uses AndroidX and Jetpack Compose (Apache 2.0). Not affiliated with CRT Sync Camera, which inspired it.",
             Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
