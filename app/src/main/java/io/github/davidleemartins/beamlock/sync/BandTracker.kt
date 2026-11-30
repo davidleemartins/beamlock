@@ -262,4 +262,51 @@ object BandTracker {
         }
         return d / gPxPerUs
     }
+
+    /**
+     * The leftover sliver at the sync exposure, found by color as well as brightness:
+     * on a bright (or nearly clipped) screen it often shows as a red/cyan line rather
+     * than a dark one. Each channel's profile is compared with its own running median
+     * (so slow shading across the screen doesn't count), and the three differences
+     * are added. Returns the line's centre inside [region], or NaN if nothing stands
+     * out by [minRise] (0-765 scale) or the bump is too wide to be the sliver.
+     */
+    fun findLine(
+        r: FloatArray, g: FloatArray, b: FloatArray,
+        region: IntRange,
+        window: Int = 12,
+        minRise: Double = 24.0,
+        maxWidthFraction: Double = 0.15,
+    ): Double {
+        val n = r.size
+        val lo = max(0, region.first)
+        val hi = min(n - 1, region.last)
+        if (hi - lo < 10) return Double.NaN
+        fun highPass(p: FloatArray): DoubleArray {
+            val sm = smooth(p, 1)
+            return DoubleArray(n) { i ->
+                val a = max(lo, i - window); val z = min(hi, i + window)
+                if (i < lo || i > hi) 0.0 else {
+                    val local = (a..z).map { sm[it] }.sorted()
+                    sm[i] - local[local.size / 2]
+                }
+            }
+        }
+        val hr = highPass(r); val hg = highPass(g); val hb = highPass(b)
+        val d = DoubleArray(n) { abs(hr[it]) + abs(hg[it]) + abs(hb[it]) }
+        var iMax = lo
+        for (i in lo..hi) if (d[i] > d[iMax]) iMax = i
+        if (d[iMax] < minRise) return Double.NaN
+        var l = iMax; var rr = iMax
+        while (l - 1 >= lo && d[l - 1] > minRise / 2) l--
+        while (rr + 1 <= hi && d[rr + 1] > minRise / 2) rr++
+        if (rr - l + 1 > (hi - lo) * maxWidthFraction) return Double.NaN
+        // A busy picture (game graphics) has many such edges; then we can't tell the
+        // sliver apart, so report nothing rather than chase picture content.
+        val busy = (lo..hi).count { (it < l || it > rr) && d[it] > minRise / 2 }
+        if (busy > (hi - lo) * 0.05) return Double.NaN
+        var ws = 0.0; var w = 0.0
+        for (i in l..rr) { ws += d[i] * i; w += d[i] }
+        return if (w > 0) ws / w else iMax.toDouble()
+    }
 }

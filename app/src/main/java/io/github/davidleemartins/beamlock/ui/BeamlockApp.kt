@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -159,7 +163,7 @@ fun AlphaNotice(onContinue: () -> Unit) {
         Bullet("Your phone needs a 120 fps high-speed video mode with manual exposure. If it doesn't have one, Beamlock will say so.")
         Bullet("Keep the whole CRT screen in view, with a bright picture, while it locks.")
         Bullet("Report how it works on your phone on GitHub; it helps the most right now.")
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
         Button(onContinue, Modifier.fillMaxWidth().height(56.dp)) { Text("Continue", fontSize = 16.sp) }
     }
 }
@@ -207,79 +211,82 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
     }
     LaunchedEffect(locked) { if (locked) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
-    Box(Modifier.fillMaxSize().background(Bars.viewfinder)) {
-        Viewfinder(controller, locked, state.relocks, state.cameraReady, state.photos)
-
-        // Top bar
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(openSettings, colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
-                Icon(Icons.Filled.Settings, "Settings")
+    // Landscape: the camera has to scan the same way as the CRT (rows parallel to its
+    // scan lines), so Beamlock is used with the phone sideways.
+    Row(Modifier.fillMaxSize().background(Bars.viewfinder).windowInsetsPadding(WindowInsets.displayCutout)) {
+        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)) {
+                Viewfinder(controller, locked, state.relocks, state.cameraReady, state.photos)
+                IconButton(openSettings, Modifier.align(Alignment.TopStart).padding(12.dp),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = Bars.scrim)) {
+                    Icon(Icons.Filled.Settings, "Settings")
+                }
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 16.dp)) {
+                    StatusPill(state.recording, state.recordedSeconds, sync.phase, sync.hz)
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        state.cameraError != null -> ErrorPanel(state.cameraError!!, null)
+                        sync.phase == Phase.Failed -> ErrorPanel(sync.error ?: "Couldn't lock.") { controller.relock() }
+                        !locked && !state.recording && state.cameraReady -> Box(Modifier.clip(RoundedCornerShape(24.dp))
+                            .background(Bars.scrim).padding(16.dp)) {
+                            CalibratingPanel(sync.phase, sync.progress, sync.driftPxPerSec, sync.mix)
+                        }
+                        locked || state.recording -> BandChip(sync.bandVisible)
+                    }
+                }
+                if (locked || state.recording) Text(
+                    if (photoMode) "Photo · 1080p" else "1080p · ${fpsLabel(hz, halfRate)}",
+                    Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(Bars.scrim)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    fontFamily = Mono, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.recording && prefs.manualSlider) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp).width(320.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ManualBandSlider { controller.moveBand(it) }
+                }
+                SnackbarHost(snack, Modifier.align(Alignment.Center))
             }
-            Spacer(Modifier.weight(1f))
-            StatusPill(state.recording, state.recordedSeconds, sync.phase, sync.hz)
-            Spacer(Modifier.weight(1f))
-            Spacer(Modifier.size(48.dp))
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.92f), MaterialTheme.colorScheme.background)))
-            .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (state.cameraError != null) {
-                ErrorPanel(state.cameraError!!, null)
-                return@Column
-            }
-            if (locked || state.recording) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    BandChip(sync.bandVisible)
-                    Spacer(Modifier.weight(1f))
-                    Text(if (photoMode) "Photo · 1080p" else "1080p · ${fpsLabel(hz, halfRate)}", fontFamily = Mono, fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            when {
-                sync.phase == Phase.Failed -> ErrorPanel(sync.error ?: "Couldn't lock.") { controller.relock() }
-                !locked && !state.recording -> CalibratingPanel(sync.phase, sync.progress, sync.driftPxPerSec, sync.mix)
-                state.recording && prefs.manualSlider -> ManualBandSlider { controller.moveBand(it) }
-                else -> {}
-            }
+        // Control rail
+        Column(Modifier.width(168.dp).fillMaxHeight().background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
             if (!state.recording) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton({ showPicker = true }, Modifier.height(48.dp)) {
-                        Text(presetName, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(8.dp))
-                        Text(Presets.label(hz), fontFamily = Mono, fontSize = 14.sp)
-                        Icon(Icons.Filled.KeyboardArrowDown, null)
+                FilledTonalButton({ showPicker = true }, Modifier.fillMaxWidth().height(52.dp),
+                    contentPadding = ButtonDefaults.ContentPadding.let { androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp) }) {
+                    Column(Modifier.weight(1f)) {
+                        Text(presetName, fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f))
+                        Text(Presets.label(hz), fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    Icon(Icons.Filled.KeyboardArrowDown, null)
                 }
                 if (!photoMode) Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                     ToggleButton(!halfRate, { halfRate = false; controller.setHalfRate(false) },
-                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) { Text(fpsLabel(hz, false)) }
+                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) { Text(fpsLabel(hz, false), fontSize = 13.sp) }
                     ToggleButton(halfRate, { halfRate = true; controller.setHalfRate(true) },
-                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) { Text(fpsLabel(hz, true)) }
+                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) { Text(fpsLabel(hz, true), fontSize = 13.sp) }
+                } else Spacer(Modifier.height(40.dp))
+            }
+            if (photoMode) ShutterButton(enabled = locked) { controller.takePhoto() }
+            else RecordButton(state.recording, enabled = locked || state.recording) { controller.toggleRecording() }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalIconToggleButton(!muted, { muted = !it; prefs.muted = !it }, Modifier.size(52.dp),
+                    enabled = !state.recording && !photoMode) {
+                    Icon(if (muted) MicOff else Mic, if (muted) "Microphone off" else "Microphone on")
+                }
+                FilledTonalIconButton({ controller.relock() }, Modifier.size(52.dp), enabled = state.cameraReady && !state.recording) {
+                    Icon(Icons.Filled.Refresh, "Re-lock to the screen")
                 }
             }
             if (!state.recording) Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                 ToggleButton(photoMode, { photoMode = true; prefs.photoMode = true },
-                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) { Text("Photo") }
+                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes()) { Text("Photo", fontSize = 13.sp) }
                 ToggleButton(!photoMode, { photoMode = false; prefs.photoMode = false },
-                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) { Text("Video") }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (photoMode) Spacer(Modifier.size(56.dp)) else FilledTonalIconToggleButton(!muted, { muted = !it; prefs.muted = !it }, Modifier.size(56.dp), enabled = !state.recording) {
-                    Icon(if (muted) MicOff else Mic, if (muted) "Microphone off" else "Microphone on")
-                }
-                Spacer(Modifier.weight(1f))
-                if (photoMode) ShutterButton(enabled = locked) { controller.takePhoto() }
-                else RecordButton(state.recording, enabled = locked || state.recording) { controller.toggleRecording() }
-                Spacer(Modifier.weight(1f))
-                FilledTonalIconButton({ controller.relock() }, Modifier.size(56.dp), enabled = state.cameraReady && !state.recording) {
-                    Icon(Icons.Filled.Refresh, "Re-lock to the screen")
-                }
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()) { Text("Video", fontSize = 13.sp) }
             }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.Center))
     }
 
     if (showPicker) RefreshPicker(presetName, hz, onDismiss = { showPicker = false }) { name, newHz ->
@@ -287,6 +294,25 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
         presetName = name; hz = newHz
         controller.setRate(name, newHz)
     }
+}
+
+/** Rotate the camera buffer for a landscape TextureView (as in Google's Camera2Basic sample). */
+private fun TextureView.fitLandscape() {
+    val w = width.toFloat(); val h = height.toFloat()
+    if (w == 0f || h == 0f) return
+    val rotation = display?.rotation ?: android.view.Surface.ROTATION_90
+    val m = android.graphics.Matrix()
+    val viewRect = android.graphics.RectF(0f, 0f, w, h)
+    val bufferRect = android.graphics.RectF(0f, 0f, 1080f, 1920f)
+    val cx = viewRect.centerX(); val cy = viewRect.centerY()
+    if (rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270) {
+        bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
+        m.setRectToRect(viewRect, bufferRect, android.graphics.Matrix.ScaleToFit.FILL)
+        val scale = maxOf(h / 1080f, w / 1920f)
+        m.postScale(scale, scale, cx, cy)
+        m.postRotate(90f * (rotation - 2), cx, cy)
+    } else if (rotation == android.view.Surface.ROTATION_180) m.postRotate(180f, cx, cy)
+    setTransform(m)
 }
 
 private fun fpsLabel(hz: Double, half: Boolean) = "${(if (half) hz / 2 else hz).roundToInt()} fps"
@@ -312,7 +338,7 @@ private fun Viewfinder(controller: Controller, locked: Boolean, relocks: Int, re
             1.6f at 80; -1.3f at 200; 0.9f at 330; -0.5f at 460; 0.2f at 580
         })
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).graphicsLayer {
+    Box(Modifier.fillMaxSize().graphicsLayer {
         scaleY = power.value
         rotationZ = wobble.value
         val s = 1f + kotlin.math.abs(wobble.value) * 0.012f
@@ -321,8 +347,8 @@ private fun Viewfinder(controller: Controller, locked: Boolean, relocks: Int, re
         AndroidView(factory = { ctx ->
             TextureView(ctx).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { controller.start(this@apply, st) }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { st.setDefaultBufferSize(1920, 1080) }
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { fitLandscape(); controller.start(this@apply, st) }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { st.setDefaultBufferSize(1920, 1080); fitLandscape() }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { controller.stop(); return true }
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                 }

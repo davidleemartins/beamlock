@@ -3,7 +3,6 @@ package io.github.davidleemartins.beamlock
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.OrientationEventListener
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,7 +25,6 @@ class MainActivity : ComponentActivity() {
         private set
     private var hasPermissions by mutableStateOf(false)
     private var wallpaperColors by mutableStateOf(false)
-    private lateinit var orientation: OrientationEventListener
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasPermissions = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -38,19 +36,12 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.navigationBars())
+            hide(WindowInsetsCompat.Type.systemBars())
         }
         prefs = Prefs(this)
         wallpaperColors = prefs.wallpaperColors
         controller = Controller(applicationContext, lifecycleScope, prefs)
         hasPermissions = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
-        orientation = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(deg: Int) {
-                if (deg == ORIENTATION_UNKNOWN) return
-                controller.deviceDegrees = ((deg + 45) / 90 * 90) % 360
-            }
-        }
 
         setContent {
             BeamlockTheme(wallpaperColors) {
@@ -67,13 +58,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (orientation.canDetectOrientation()) orientation.enable()
-    }
-
-    override fun onPause() {
-        orientation.disable()
-        super.onPause()
-    }
 }

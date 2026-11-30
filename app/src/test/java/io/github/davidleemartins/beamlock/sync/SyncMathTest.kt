@@ -91,3 +91,44 @@ class SyncMathTest {
         assertEquals((0L until 100L).toList(), idx)
     }
 }
+
+class FindLineTest {
+    private fun screen(n: Int, f: (Int) -> Triple<Float, Float, Float>): Triple<FloatArray, FloatArray, FloatArray> {
+        val r = FloatArray(n); val g = FloatArray(n); val b = FloatArray(n)
+        for (i in 0 until n) { val (a, c, d) = f(i); r[i] = a; g[i] = c; b[i] = d }
+        return Triple(r, g, b)
+    }
+
+    @Test fun findsColoredLineOnBrightScreen() {
+        // Nearly clipped white screen with shading, and a red/cyan line at row 150.
+        val (r, g, b) = screen(270) { i ->
+            val shade = 230f - kotlin.math.abs(i - 135) * 0.2f
+            when (i) {
+                in 148..150 -> Triple(shade - 10f, shade - 60f, shade - 90f)
+                151 -> Triple(shade - 40f, shade, shade + 5f)
+                else -> Triple(shade, shade, shade + 4f)
+            }
+        }
+        val c = BandTracker.findLine(r, g, b, 20..250)
+        org.junit.Assert.assertTrue("found $c", c in 147.0..152.0)
+    }
+
+    @Test fun ignoresCleanShadedScreen() {
+        val (r, g, b) = screen(270) { i -> val s = 200f - kotlin.math.abs(i - 135) * 0.5f; Triple(s, s, s) }
+        org.junit.Assert.assertTrue(BandTracker.findLine(r, g, b, 20..250).isNaN())
+    }
+
+    @Test fun findsDarkLineToo() {
+        val (r, g, b) = screen(270) { i -> val s = if (i in 99..102) 90f else 180f; Triple(s, s, s) }
+        val c = BandTracker.findLine(r, g, b, 20..250)
+        org.junit.Assert.assertTrue("found $c", c in 99.0..102.0)
+    }
+}
+
+class FindLineBusyTest {
+    @Test fun busyPictureReportsNothing() {
+        val n = 270
+        val r = FloatArray(n) { if ((it / 9) % 2 == 0) 200f else 60f }
+        org.junit.Assert.assertTrue(BandTracker.findLine(r, r.copyOf(), r.copyOf(), 20..250).isNaN())
+    }
+}

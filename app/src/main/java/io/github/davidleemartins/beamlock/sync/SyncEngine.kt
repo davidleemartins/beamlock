@@ -144,7 +144,7 @@ class SyncEngine(
             var bright = Double.NaN
             frames(150) { b -> bright = SyncMath.percentile(Profiles.luma(b), 0.99) }
             if (bright.isNaN()) return@repeat
-            val next = SyncMath.nextIso(iso, bright, 110.0, camera.isoRange)
+            val next = SyncMath.nextIso(iso, bright, 85.0, camera.isoRange)
             if (abs(next - iso) <= iso * 0.15) return@repeat
             iso = next
             apply(listOf(f0), half)
@@ -236,7 +236,10 @@ class SyncEngine(
 
     private suspend fun dips(durationMs: Long): List<Double> {
         val out = ArrayList<Double>()
-        frames(durationMs) { b -> out += BandTracker.findDip(Profiles.profile(b, axis), region!!) }
+        frames(durationMs) { b ->
+            val (r, gr, bl) = Profiles.channels(b, axis)
+            out += BandTracker.findLine(r, gr, bl, region!!)
+        }
         return out.filter { it.isFinite() }
     }
 
@@ -302,6 +305,27 @@ object Profiles {
             val y0 = (h * 0.35).toInt(); val y1 = (h * 0.65).toInt()
             FloatArray(w) { x -> var s = 0f; var n = 0; var y = y0; while (y < y1) { s += lum(px[y * w + x]); n++; y += 2 }; s / n }
         }
+    }
+
+    /** Per-channel (R, G, B) profiles along [axis], same sampling as [profile]. */
+    fun channels(bmp: Bitmap, axis: Int): Triple<FloatArray, FloatArray, FloatArray> {
+        val w = bmp.width; val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        val len = if (axis == 0) h else w
+        val r = FloatArray(len); val g = FloatArray(len); val b = FloatArray(len)
+        for (i in 0 until len) {
+            var sr = 0f; var sg = 0f; var sb = 0f; var n = 0
+            if (axis == 0) {
+                var x = (w * 0.35).toInt(); val x1 = (w * 0.65).toInt()
+                while (x < x1) { val c = px[i * w + x]; sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF; n++; x += 2 }
+            } else {
+                var y = (h * 0.35).toInt(); val y1 = (h * 0.65).toInt()
+                while (y < y1) { val c = px[y * w + i]; sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF; n++; y += 2 }
+            }
+            r[i] = sr / n; g[i] = sg / n; b[i] = sb / n
+        }
+        return Triple(r, g, b)
     }
 
     /** Luma of every 4th pixel. */

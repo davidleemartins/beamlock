@@ -91,8 +91,6 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
     } catch (e: Exception) { "?" }
 
-    /** Device rotation in degrees (0/90/180/270), from an orientation listener. */
-    @Volatile var deviceDegrees = 0
 
     fun start(textureView: TextureView, texture: SurfaceTexture) {
         if (camera != null) return
@@ -121,7 +119,13 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         if (_state.value.recording) return
         syncJob?.cancel()
         if (!first) _state.update { it.copy(relocks = it.relocks + 1) }
-        syncJob = scope.launch { e.run(prefs.hz, prefs.halfRate) }
+        syncJob = scope.launch {
+            // run() only returns if locking failed; try a couple more times on our own.
+            for (attempt in 1..3) {
+                e.run(prefs.hz, prefs.halfRate)
+                if (attempt < 3) { say("Couldn't lock (${e.status.value.error}). Trying again…"); delay(2000) }
+            }
+        }
     }
 
     fun setRate(name: String, hz: Double) {
@@ -158,7 +162,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
             ?: return say("Couldn't create the video file.")
         val pfd = resolver.openFileDescriptor(uri, "rw") ?: return say("Couldn't open the video file.")
-        val hint = (cam.sensorOrientation + deviceDegrees) % 360
+        // The app runs in landscape (display rotation 90).
+        val hint = (cam.sensorOrientation - 90 + 360) % 360
         scope.launch {
             val err = withContext(Dispatchers.IO) {
                 pipe.startRecording(pfd.fileDescriptor, hint, period, !prefs.muted, cam.realtimeTimestamps)
@@ -201,8 +206,8 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     fun takePhoto() {
         val v = view ?: return
         if (_state.value.sync.phase != Phase.Locked) { say("Wait for the lock first."); return }
-        val bmp = v.getBitmap(1080, 1920) ?: return say("Couldn't grab the picture.")
-        val deg = deviceDegrees
+        val bmp = v.getBitmap(1920, 1080) ?: return say("Couldn't grab the picture.")
+        val deg = 0
         _state.update { it.copy(photos = it.photos + 1) }
         scope.launch(Dispatchers.IO) {
             val upright = if (deg == 0) bmp else android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
