@@ -94,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Brush
@@ -243,7 +244,7 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                             .padding(horizontal = 14.dp, vertical = 8.dp), color = Bars.onAlpha, fontSize = 13.sp)
                     }
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 360.dp),
+                Column(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 340.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
                         state.cameraError != null -> ErrorPanel(state.cameraError!!, null)
@@ -271,11 +272,17 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                         contentColor = MaterialTheme.colorScheme.onSurface)) { Text("Focus") }
                 if (showFocus && (locked || state.recording)) FocusPanel(controller, state.focusDiopters, state.minFocusDiopters,
                     Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp))
-                if (locked || state.recording) Text(
-                    if (photoMode) "Photo · 1080p" else "1080p · ${fpsLabel(hz, halfRate)}",
-                    Modifier.align(Alignment.BottomEnd).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(Bars.scrim)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    fontFamily = Mono, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (locked || state.recording) Text(
+                        if (photoMode) "PHOTO 1080P" else "1080P ${fpsLabel(hz, halfRate).uppercase()}",
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(Bars.scrim).padding(horizontal = 10.dp, vertical = 8.dp),
+                        style = osd(Bars.locked, 13))
+                    if (!photoMode) FilledTonalIconToggleButton(!muted, { muted = !it; prefs.muted = !it }, Modifier.size(44.dp),
+                        enabled = !state.recording) {
+                        Icon(if (muted) MicOff else Mic, if (muted) "Microphone off" else "Microphone on", Modifier.size(20.dp))
+                    }
+                }
                 if (state.recording && prefs.manualSlider) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp).width(320.dp)
                     .clip(RoundedCornerShape(20.dp)).background(Bars.scrim).padding(horizontal = 16.dp, vertical = 4.dp)) {
                     ManualBandSlider { controller.moveBand(it) }
@@ -307,10 +314,7 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
             if (photoMode) ShutterButton(enabled = locked) { controller.takePhoto() }
             else RecordButton(state.recording, enabled = locked || state.recording) { controller.toggleRecording() }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalIconToggleButton(!muted, { muted = !it; prefs.muted = !it }, Modifier.size(52.dp),
-                    enabled = !state.recording && !photoMode) {
-                    Icon(if (muted) MicOff else Mic, if (muted) "Microphone off" else "Microphone on")
-                }
+                LastMediaButton(controller, state.lastMedia, state.lastMediaIsVideo, enabled = !state.recording)
                 FilledTonalIconButton({ controller.relock() }, Modifier.size(52.dp), enabled = state.cameraReady && !state.recording) {
                     Icon(Icons.Filled.Refresh, "Re-lock to the screen")
                 }
@@ -424,12 +428,12 @@ private fun StatusPill(recording: Boolean, seconds: Double, phase: Phase, hz: Do
                     rec -> {
                         Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
                         val s = seconds.toInt()
-                        Text("%02d:%02d".format(s / 60, s % 60), color = fg, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("REC %02d:%02d".format(s / 60, s % 60), style = osd(fg, 15))
                     }
                     lk -> {
                         Icon(Icons.Filled.Lock, null, Modifier.size(18.dp), tint = fg)
                         Text("Locked", color = fg, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(Presets.label(hz), color = fg, fontFamily = Mono, fontSize = 14.sp)
+                        Text(Presets.label(hz).uppercase(), style = osd(fg, 14))
                     }
                     failed -> {
                         Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = fg)
@@ -473,6 +477,27 @@ private fun RecordButton(recording: Boolean, enabled: Boolean, onClick: () -> Un
         .clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(88.dp).rotate(if (recording) angle else 0f).clip(cookie).background(MaterialTheme.colorScheme.primary))
         Box(Modifier.size(innerSize).clip(RoundedCornerShape(inner)).background(Bars.record))
+    }
+}
+
+/** The newest photo or video; tap to open it in the phone's viewer. */
+@Composable
+private fun LastMediaButton(controller: Controller, uri: android.net.Uri?, isVideo: Boolean, enabled: Boolean) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var thumb by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(uri) {
+        thumb = if (uri == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try { ctx.contentResolver.loadThumbnail(uri, android.util.Size(160, 160), null).asImageBitmap() } catch (e: Exception) { null }
+        }
+    }
+    Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+        .clickable(enabled = enabled && uri != null) { controller.openLastMedia(ctx) }, contentAlignment = Alignment.Center) {
+        val t = thumb
+        if (t != null) androidx.compose.foundation.Image(t, "Open the last ${if (isVideo) "video" else "photo"}",
+            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (t != null && isVideo) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(10.dp).clip(CircleShape).background(Bars.record))
     }
 }
 
@@ -522,8 +547,8 @@ private fun CalibratingPanel(phase: Phase, progress: Float, drift: Double?, mix:
     )
     val order = Phase.entries
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Locking to your CRT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Hold still with the whole screen in view, on a bright plain picture (a white screen works best). About 30 seconds. Switch to your game once it's locked.",
+        Text("Locking to your CRT", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("Hold still with the whole screen in view, on a plain bright picture. About 45 seconds; switch to your game once it's locked.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         // The wave calms down as the drift gets smaller.
         val calm = drift?.let { (kotlin.math.abs(it) / 20.0).coerceIn(0.15, 1.0).toFloat() } ?: 1f
@@ -533,7 +558,7 @@ private fun CalibratingPanel(phase: Phase, progress: Float, drift: Double?, mix:
                 val done = order.indexOf(phase) > order.indexOf(p)
                 val active = phase == p || (p == Phase.FindingScreen && (phase == Phase.Starting || phase == Phase.Brightness))
                 val bg = if (active) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 14.dp),
+                Row(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     when {
                         done -> Box(Modifier.size(24.dp).clip(CircleShape).background(Bars.locked), contentAlignment = Alignment.Center) {

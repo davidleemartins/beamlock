@@ -28,6 +28,13 @@ object Bars {
 
 val Mono = FontFamily.Monospace
 
+/** Numbers styled like a TV's on-screen display: monospaced, with a soft phosphor glow. */
+fun osd(color: androidx.compose.ui.graphics.Color, size: Int = 15) = androidx.compose.ui.text.TextStyle(
+    fontFamily = Mono, fontSize = androidx.compose.ui.unit.TextUnit(size.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp),
+    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+    color = color, shadow = androidx.compose.ui.graphics.Shadow(color.copy(alpha = 0.7f), blurRadius = 10f),
+)
+
 private val palette = darkColorScheme(
     primary = Color(0xFF7FD3F0),
     onPrimary = Color(0xFF00354A),

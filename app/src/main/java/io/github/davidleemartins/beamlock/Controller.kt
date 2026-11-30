@@ -72,6 +72,9 @@ data class UiState(
     val relocks: Int = 0,
     /** Bumped on every photo, for the shutter flash. */
     val photos: Int = 0,
+    /** The newest Beamlock photo or video, for the thumbnail button. */
+    val lastMedia: Uri? = null,
+    val lastMediaIsVideo: Boolean = true,
     /** Locked focus (diopters, before softening) and the nearest the lens can focus. */
     val focusDiopters: Float? = null,
     val minFocusDiopters: Float = 0f,
@@ -99,8 +102,37 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     } catch (e: Exception) { "?" }
 
 
+    /** Find the newest photo or video Beamlock saved (our own MediaStore items need no permission). */
+    fun loadLastMedia() {
+        scope.launch(Dispatchers.IO) {
+            fun newest(collection: Uri, path: String): Pair<Uri, Long>? = try {
+                context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("$path%"),
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                    if (c.moveToFirst()) android.content.ContentUris.withAppendedId(collection, c.getLong(0)) to c.getLong(1) else null
+                }
+            } catch (e: Exception) { null }
+            val v = newest(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Movies/Beamlock")
+            val p = newest(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), "Pictures/Beamlock")
+            val pick = listOfNotNull(v?.let { Triple(it.first, it.second, true) }, p?.let { Triple(it.first, it.second, false) })
+                .maxByOrNull { it.second } ?: return@launch
+            _state.update { it.copy(lastMedia = pick.first, lastMediaIsVideo = pick.third) }
+        }
+    }
+
+    /** Open the newest photo or video in the phone's viewer. */
+    fun openLastMedia(activity: android.content.Context) {
+        val uri = _state.value.lastMedia ?: return
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, if (_state.value.lastMediaIsVideo) "video/mp4" else "image/jpeg")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { activity.startActivity(view) } catch (e: Exception) { say("No app found to open it.") }
+    }
+
     fun start(textureView: TextureView, texture: SurfaceTexture) {
         if (camera != null) return
+        loadLastMedia()
         view = textureView
         scope.launch {
             try {
@@ -269,6 +301,7 @@ class Controller(private val context: Context, private val scope: CoroutineScope
             val resolver = context.contentResolver
             if (frames > 0) {
                 resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                _state.update { it.copy(lastMedia = uri, lastMediaIsVideo = true) }
                 say("Saved to Movies/Beamlock")
             } else {
                 resolver.delete(uri, null, null)
@@ -305,7 +338,10 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                 resolver.openOutputStream(uri)?.use { upright.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) } == true
             } catch (e: Exception) { false }
             upright.recycle()
-            if (ok) resolver.update(uri!!, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            if (ok) {
+                resolver.update(uri!!, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                _state.update { it.copy(lastMedia = uri, lastMediaIsVideo = false) }
+            }
             else if (uri != null) resolver.delete(uri, null, null)
             withContext(Dispatchers.Main) { say(if (ok) "Photo saved to Pictures/Beamlock" else "Couldn't save the photo.") }
         }
