@@ -231,8 +231,9 @@ class Controller(private val context: Context, private val scope: CoroutineScope
     }
 
     /**
-     * Start locking. On first start Beamlock waits until it sees a CRT; a re-lock or a
-     * rate change starts straight away (you're pointing at the screen).
+     * Start locking. Normally Beamlock first waits for the user to tap Ready (after it
+     * sees a CRT), so changing a setting never starts a lock by surprise; the Re-lock
+     * button passes [first] = false and starts straight away.
      */
     fun relock(first: Boolean = false) {
         val e = engine ?: return
@@ -254,13 +255,13 @@ class Controller(private val context: Context, private val scope: CoroutineScope
 
     fun setRate(name: String, hz: Double) {
         prefs.presetName = name; prefs.hz = hz
-        relock()
+        relock(first = true)
     }
 
     fun setHalfRate(half: Boolean) {
         if (prefs.halfRate == half) return
         prefs.halfRate = half
-        relock()
+        relock(first = true)
     }
 
     fun moveBand(fraction: Double) = engine?.manualMove(fraction)
