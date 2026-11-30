@@ -33,8 +33,8 @@ body:
   - type: textarea
     id: summary
     attributes:
-      label: Setup test summary
-      description: Paste the summary from the setup test (Beamlock) or summary.txt (crt-probe).
+      label: Camera check report
+      description: In Beamlock, Settings → Camera check → Copy device report, then paste it here (or summary.txt from crt-probe).
       render: text
     validations:
       required: true

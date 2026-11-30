@@ -74,6 +74,11 @@ class HsCamera(context: Context) {
         private set
     @Volatile var failures = 0L
         private set
+    /** Recent frame timestamps (ns), for the camera check. */
+    private val timestamps = ArrayDeque<Long>()
+    fun timestampsSnapshot(): List<Long> = synchronized(timestamps) { timestamps.toList() }
+    fun clearTimestamps() = synchronized(timestamps) { timestamps.clear() }
+
     /** Autofocus state of the latest frame (CaptureResult.CONTROL_AF_STATE). */
     @Volatile var afState: Int? = null
         private set
@@ -110,6 +115,9 @@ class HsCamera(context: Context) {
     private val callback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             frames++
+            result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP)?.let { ts ->
+                synchronized(timestamps) { timestamps.addLast(ts); if (timestamps.size > 600) timestamps.removeFirst() }
+            }
             r.tag?.let { tag ->
                 nudges[tag]?.let { (left, done) -> if (--left[0] <= 0) { nudges.remove(tag); done.complete(Unit) } }
             }

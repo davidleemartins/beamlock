@@ -129,18 +129,21 @@ fun BeamlockApp(
 ) {
     var alphaSeen by remember { mutableStateOf(controller.prefs.alphaSeen) }
     var showSettings by remember { mutableStateOf(false) }
+    var showCheck by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
-            !alphaSeen -> AlphaNotice {
+            !alphaSeen -> AlphaNotice { check ->
                 controller.prefs.alphaSeen = true; alphaSeen = true
+                showCheck = check
                 if (!hasPermissions) requestPermissions()
             }
             !hasPermissions -> PermissionScreen(requestPermissions)
+            showCheck -> CameraCheckScreen(controller) { showCheck = false }
             else -> Box(Modifier.fillMaxSize()) {
                 // The camera keeps running under Settings so the lock isn't lost.
-                CameraScreen(controller) { showSettings = true }
+                CameraScreen(controller, openCheck = { showCheck = true }) { showSettings = true }
                 if (showSettings) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    SettingsScreen(controller, wallpaperColors, setWallpaperColors) { showSettings = false }
+                    SettingsScreen(controller, wallpaperColors, setWallpaperColors, openCheck = { showSettings = false; showCheck = true }) { showSettings = false }
                 }
             }
         }
@@ -150,7 +153,7 @@ fun BeamlockApp(
 // ---------- First launch ----------
 
 @Composable
-fun AlphaNotice(onContinue: () -> Unit) {
+fun AlphaNotice(onContinue: (checkCamera: Boolean) -> Unit) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -168,7 +171,8 @@ fun AlphaNotice(onContinue: () -> Unit) {
         Bullet("Keep the whole CRT screen in view, with a bright picture, while it locks.")
         Bullet("Report how it works on your phone on GitHub; it helps the most right now.")
         Spacer(Modifier.height(8.dp))
-        Button(onContinue, Modifier.fillMaxWidth().height(56.dp)) { Text("Continue", fontSize = 16.sp) }
+        Button({ onContinue(true) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Check my camera", fontSize = 16.sp) }
+        TextButton({ onContinue(false) }, Modifier.fillMaxWidth()) { Text("Skip for now") }
     }
 }
 
@@ -196,7 +200,7 @@ fun PermissionScreen(request: () -> Unit) {
 // ---------- Camera ----------
 
 @Composable
-fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
+fun CameraScreen(controller: Controller, openCheck: () -> Unit, openSettings: () -> Unit) {
     val state by controller.state.collectAsState()
     val prefs = controller.prefs
     var showPicker by remember { mutableStateOf(false) }
@@ -250,8 +254,8 @@ fun CameraScreen(controller: Controller, openSettings: () -> Unit) {
                 Column(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 340.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
-                        state.cameraError != null -> ErrorPanel(state.cameraError!!, null)
-                        sync.phase == Phase.Failed -> ErrorPanel(sync.error ?: "Couldn't lock.") { controller.relock() }
+                        state.cameraError != null -> ErrorPanel(state.cameraError!!, retryLabel = "Run camera check", retry = openCheck)
+                        sync.phase == Phase.Failed -> ErrorPanel(sync.error ?: "Couldn't lock.", retry = { controller.relock() })
                         sync.phase == Phase.Searching && state.cameraReady -> Column(Modifier.clip(RoundedCornerShape(24.dp))
                             .background(Bars.scrim).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val seen = sync.crtSeen > 0
@@ -585,14 +589,14 @@ private fun CalibratingPanel(phase: Phase, progress: Float, drift: Double?, mix:
 }
 
 @Composable
-private fun ErrorPanel(message: String, retry: (() -> Unit)?) {
+private fun ErrorPanel(message: String, retry: (() -> Unit)?, retryLabel: String = "Try again") {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error)
             Text(message, style = MaterialTheme.typography.bodyMedium)
         }
-        if (retry != null) Button(retry, Modifier.align(Alignment.End)) { Text("Try again") }
+        if (retry != null) Button(retry, Modifier.align(Alignment.End)) { Text(retryLabel) }
     }
 }
 
@@ -655,7 +659,7 @@ private fun RefreshPicker(currentName: String, currentHz: Double, onDismiss: () 
 // ---------- Settings ----------
 
 @Composable
-fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpaperColors: (Boolean) -> Unit, close: () -> Unit) {
+fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpaperColors: (Boolean) -> Unit, openCheck: () -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     val prefs = controller.prefs
     var manual by remember { mutableStateOf(prefs.manualSlider) }
@@ -692,6 +696,14 @@ fun SettingsScreen(controller: Controller, wallpaperColors: Boolean, setWallpape
         InfoRow("Saved to", "Movies/Beamlock")
         InfoRow("Format", "1080p H.264, AAC audio")
         InfoRow("Photos", "Pictures/Beamlock, 1080p JPEG", bottom = true)
+        Section("This phone")
+        Row(Modifier.fillMaxWidth().clip(rowShape(true, true)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = openCheck).padding(16.dp)) {
+            Column {
+                Text("Camera check")
+                Text("See what this phone's camera can do, and copy a device report", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Section("About")
         InfoRow("Version", controller.versionName, top = true)
         InfoRow("Status", "Alpha. Only tested on a Fairphone 6.")
