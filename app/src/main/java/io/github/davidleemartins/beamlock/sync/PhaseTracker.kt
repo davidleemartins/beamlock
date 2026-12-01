@@ -93,6 +93,8 @@ class PhaseTracker(
             pos = wrap(y)
             ppp = sightingSigma * sightingSigma
             ppv = 0.0
+            // The miss may still have been partly drift: let the next sightings revise it quickly.
+            pvv = maxOf(pvv, 0.5 * 0.5)
             sightings++
             reanchors++
             return innov

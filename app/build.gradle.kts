@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.davidleemartins.beamlock"
         minSdk = 30
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.8.2-sync-v2"
+        versionCode = 24
+        versionName = "0.8.3-sync-v2"
     }
 
     // A fixed, public debug key is committed so builds from any machine (local or

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -78,6 +79,10 @@ class SyncEngine(
         const val MIX_N = 60
         /** Largest phase shift sent as one nudge (2 ms longer per frame). */
         const val MAX_NUDGE_US = 4000.0
+        /** Shortening per frame: frames are ~300 µs longer than the exposure. */
+        const val SHORTEN_US = 200.0
+        /** Largest backwards move done by shortening (8 batches); beyond it, go the long way. */
+        const val MAX_SHORTEN_US = 8 * 2 * SHORTEN_US
     }
     @Volatile private var pendingManualUs = 0.0
     private var focus: Float? = null
@@ -196,19 +201,32 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Shift the band's phase by [phaseShiftUs]. Positive lengthens frames (always works);
+     * negative shortens them, which only fits in the ~300 µs between frame and exposure,
+     * so it's spread over several batches and only used once [canShorten] was confirmed.
+     * Either way it all goes in one burst: the 0.8.1/0.8.2 builds sent big moves as
+     * separate nudges, which landed ~2 s apart and walked the line across the screen.
+     */
     private suspend fun nudgeUs(phaseShiftUs: Double) {
-        // One nudge stretches both frames of a 2-frame batch. Big shifts are split into
-        // nudges of at most MAX_NUDGE_US: logs showed large single nudges (8-13 ms) landing
-        // far from where they should, which fits the camera capping how long a high-speed
-        // frame may be (the Camera check now measures this).
-        var left = phaseShiftUs
-        while (left > 1.0) {
-            val step = minOf(left, MAX_NUDGE_US)
-            val perFrame = (step * 1000 / 2).roundToLong()
-            if (perFrame <= 0) return
-            try { camera.nudge(perFrame) } catch (e: Exception) { Log.w(log, "nudge", e); return }
-            left -= step
-        }
+        if (abs(phaseShiftUs) < 1.0) return
+        val perBatchMax = if (phaseShiftUs > 0) MAX_NUDGE_US else 2 * SHORTEN_US
+        val n = ceil(abs(phaseShiftUs) / perBatchMax).toInt().coerceIn(1, 8)
+        // One nudge stretches (or shrinks) both frames of each 2-frame batch.
+        val perFrame = (phaseShiftUs * 1000 / (2 * n)).roundToLong()
+        if (perFrame == 0L) return
+        try { camera.nudge(perFrame, n) } catch (e: Exception) { Log.w(log, "nudge", e) }
+    }
+
+    /** Whether shortening frames was seen to move the sliver as expected (see measureSyncSensitivity). */
+    private var canShorten = false
+
+    /** Phase shift (µs) that moves the sliver by [movePx]: the short way if possible, else lengthen the long way round. */
+    private fun shiftFor(movePx: Double, periodUs: Double): Double {
+        val direct = movePx / gs
+        if (direct >= 0) return direct
+        if (canShorten && -direct <= MAX_SHORTEN_US) return direct
+        return PhaseTracker.floorMod(direct, periodUs)
     }
 
     private fun now() = SystemClock.uptimeMillis()
@@ -451,8 +469,23 @@ class SyncEngine(
         say("sync sensitivity: %s px/us from %d steps of %.0f us (g %.5f)".format(obs.joinToString { "%.5f".format(it) }, obs.size, stepUs, g))
         if (obs.isEmpty()) return false
         val m = obs.sorted()[obs.size / 2]
-        if (m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3) { gs = m; return true }
-        return false
+        if (!(m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3)) return false
+        gs = m
+        // Can we move the sliver backwards by shortening frames? Then hold corrections go
+        // the short way instead of a whole cycle round. Test it on the sliver we just followed.
+        val from = x
+        canShorten = false
+        if (from != null) {
+            nudgeUs(-stepUs)
+            delay(200)
+            val after = lines(500).filterNot { isStatic(it) }
+            val expect = from - gs * stepUs
+            val hit = after.minByOrNull { abs(it - expect) }
+            canShorten = hit != null && abs(hit - expect) < abs(gs * stepUs) * 0.35
+            say("shorten test: sliver %.1f, expected %.1f, saw %s; shortening %s".format(
+                from, expect, hit?.let { "%.1f".format(it) } ?: "nothing", if (canShorten) "works" else "not used"))
+        }
+        return true
     }
 
     /**
@@ -631,7 +664,7 @@ class SyncEngine(
         if (after.any { abs(it - x) <= 3 }) {
             addStatic(x)
             // Undo the test nudge: a further (period - test) brings the sliver back exactly.
-            nudgeUs(t / 1000.0 - smallUs)
+            if (canShorten) nudgeUs(-smallUs) else nudgeUs(t / 1000.0 - smallUs)
             say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
             return null
         }
@@ -675,7 +708,7 @@ class SyncEngine(
             val manual = pendingManualUs
             if (manual != 0.0) {
                 pendingManualUs = 0.0
-                val s = PhaseTracker.floorMod(manual, periodUs)
+                val s = if (manual < 0 && canShorten && -manual <= MAX_SHORTEN_US) manual else PhaseTracker.floorMod(manual, periodUs)
                 nudgeUs(s)
                 pt.moved(gs * manual)
             }
@@ -724,7 +757,7 @@ class SyncEngine(
             }
             val c = pt.correctionPx()
             if (c != 0.0) {
-                val s = PhaseTracker.shiftUsFor(c, gs, periodUs)
+                val s = shiftFor(c, periodUs)
                 say("hold: predicted at %.1f, moving %+.1f px (nudge %.0f us)".format(pt.pos, c, s))
                 nudgeUs(s)
                 pt.moved(c, relSigma = 0.1)

@@ -227,12 +227,17 @@ class HsCamera(context: Context) {
         session!!.captureBurst(requests(s, s.frameDurationsNs[0], afTrigger = true), callback, handler)
     }
 
-    suspend fun nudge(extraNs: Long) {
+    /**
+     * Change the next [batches] batches' frame durations by [extraNs] each (negative
+     * shortens), in one burst so they run back to back. Nudges land between rounds of the
+     * repeating burst, so several separate nudges would be ~2 s apart.
+     */
+    suspend fun nudge(extraNs: Long, batches: Int = 1) {
         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
         onCamera {
             val s = shot ?: run { done.complete(Unit); return@onCamera }
             val tag = Any()
-            val list = requests(s, s.frameDurationsNs[0] + extraNs, tag)
+            val list = (0 until batches.coerceIn(1, 8)).flatMap { requests(s, s.frameDurationsNs[0] + extraNs, tag) }
             nudges[tag] = intArrayOf(list.size) to done
             session!!.captureBurst(list, callback, handler)
         }

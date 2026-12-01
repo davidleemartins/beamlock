@@ -86,3 +86,10 @@ the middle 30% of columns, peaks above 24); see the 0.5.x commit messages for fi
   - the tracker read one 278 px miss as -10.8 px/s of drift and kept walking the line with ~14 ms corrections; lines showed on the white screen at the end of the clip
 - 0.8.2: a lock fails (with the plain-picture message) if sync sensitivity can't be measured; the tracker re-anchors position on a sighting outside 4σ (min 60 px) instead of changing drift (PhaseTrackerTest).
 - Still open: screen detection on game pictures; locking on any picture (locateByNudge).
+
+## 0.8.2-sync-v2 test, locked on white (Dec 1)
+
+- Calibration good: gs from 3 steps (-0.0362, -0.0328, -0.0393), drift followed on the sliver, hidden at 83 s.
+- Clean for ~45 s of recording, then the line drifted in at the top edge (it sat next to a static mark at 79, so the hold ignored it as that feature).
+- The correction (+50 px, sent the long way as a 15.3 ms shift) was split into 4 ms nudges by 0.8.1. **Each separate nudge lands ~2 s apart** (only between rounds of the 60-batch repeating burst), so the line visibly marched across the screen in ~145 px steps for ~6 s.
+- 0.8.3: a shift goes in one burst of up to 8 batches (≤2 ms longer per frame); frames can now also be shortened by up to 200 µs (frames are ~300 µs longer than the sync exposure), tested on the sliver during calibration ("shorten test"); if it works, backward moves up to 3.2 ms go the short way. Tracker re-anchors also widen drift uncertainty.
