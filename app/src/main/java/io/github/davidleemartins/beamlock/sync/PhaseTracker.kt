@@ -41,6 +41,8 @@ class PhaseTracker(
     private var ppv = 0.0
     private var pvv = driftSigma * driftSigma
     var sightings = 0; private set
+    /** Sightings too far off to be believed as drift; the position was reset instead. */
+    var reanchors = 0; private set
 
     val hiddenCentre: Double get() = wrap(screenEnd + (cyclePx - (screenEnd - screenStart)) / 2)
     val hiddenHalfWidth: Double get() = (cyclePx - (screenEnd - screenStart)) / 2
@@ -82,6 +84,19 @@ class PhaseTracker(
     /** The line was seen at screen position [y]. Returns the innovation (px). */
     fun sighted(y: Double): Double {
         val innov = delta(pos, y)
+        // A sighting far outside what the estimate allows means the position was wrong
+        // (a move that didn't land as planned), not that the drift changed: the 0.8.1 test
+        // turned one 278 px miss into a -10.8 px/s "drift" and then chased it for minutes.
+        // Re-anchor the position and leave the drift alone.
+        val gate = 4 * sqrt(ppp + sightingSigma * sightingSigma)
+        if (abs(innov) > maxOf(gate, 60.0)) {
+            pos = wrap(y)
+            ppp = sightingSigma * sightingSigma
+            ppv = 0.0
+            sightings++
+            reanchors++
+            return innov
+        }
         // Kalman update with H = [1, 0]
         val s = ppp + sightingSigma * sightingSigma
         val kp = ppp / s

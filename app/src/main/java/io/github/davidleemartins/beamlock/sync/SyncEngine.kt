@@ -399,7 +399,12 @@ class SyncEngine(
         delay(700)
         gs = g
         bringIntoView()
-        measureSyncSensitivity()
+        if (!measureSyncSensitivity()) {
+            // Without this the hold sizes every move with the half-exposure estimate, and
+            // the 0.8.1 test locked on game graphics this way and kept walking the line
+            // around. A clear failure beats a lock that doesn't hold.
+            throw Failure("Couldn't follow the line closely enough to lock. Lock on a plain, bright picture (a white or light screen), not game graphics, then switch to your game.")
+        }
         bringIntoView()
         measureSyncDrift(full)
         bringIntoView()
@@ -418,12 +423,12 @@ class SyncEngine(
      * known nudge. This is the number hiding depends on, so it's measured on the sliver
      * itself rather than trusted from the half-exposure band edges.
      */
-    private suspend fun measureSyncSensitivity() {
+    private suspend fun measureSyncSensitivity(): Boolean {
         // Every hold correction is sized with gs, and corrections that keep cancelling the
         // same drift turn a 25% error in gs into a steady creep (HoldSimulatorTest). So take
         // three small steps (~25 px each) and use the median of what the sliver did.
         var c = lines(700)
-        if (c.isEmpty()) { say("sync sensitivity: no line visible to measure; using g"); return }
+        if (c.isEmpty()) { say("sync sensitivity: no line visible to measure"); return false }
         val stepUs = (25.0 / abs(g)).coerceIn(200.0, 3000.0)
         val obs = ArrayList<Double>()
         var x = if (c.size == 1) c[0] else null
@@ -444,9 +449,10 @@ class SyncEngine(
             c = after
         }
         say("sync sensitivity: %s px/us from %d steps of %.0f us (g %.5f)".format(obs.joinToString { "%.5f".format(it) }, obs.size, stepUs, g))
-        if (obs.isEmpty()) return
+        if (obs.isEmpty()) return false
         val m = obs.sorted()[obs.size / 2]
-        if (m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3) gs = m
+        if (m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3) { gs = m; return true }
+        return false
     }
 
     /**

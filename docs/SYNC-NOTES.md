@@ -77,3 +77,12 @@ or a game, record 2+ minutes. Share the debug log from Settings. Useful log line
 sensitivity`, `sync drift`, `found the sliver`, `hold: lines`, `learn`, `static feature`.
 Analysis scripts used during testing tracked line positions per frame (high-pass per channel on
 the middle 30% of columns, peaks above 24); see the 0.5.x commit messages for findings.
+
+## 0.8.1-sync-v2 test on a game picture (Dec 1)
+
+- First lock on a game screen failed ("band didn't respond"); the second went through but was bad:
+  - screen found as 263..399 of 467 px (only the bright part of the picture), so the "hidden" zone was really on screen and the hold only watched part of it
+  - sync sensitivity got 0 steps (fell back to g), sync drift couldn't follow the sliver
+  - the tracker read one 278 px miss as -10.8 px/s of drift and kept walking the line with ~14 ms corrections; lines showed on the white screen at the end of the clip
+- 0.8.2: a lock fails (with the plain-picture message) if sync sensitivity can't be measured; the tracker re-anchors position on a sighting outside 4σ (min 60 px) instead of changing drift (PhaseTrackerTest).
+- Still open: screen detection on game pictures; locking on any picture (locateByNudge).
