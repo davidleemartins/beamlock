@@ -76,6 +76,33 @@ analysis/         Preview frame access (GPU readback / ImageReader where allowed
 - Build/test loop: push to main → GitHub Actions builds →
   https://github.com/davidleemartins/beamlock/releases/download/latest/beamlock.apk → `adb install -r`.
 
+## Sync plan (agreed 2026-12-01)
+
+Goal: lock on any picture (no white screen) and hold automatically. Dragging the line away by hand
+is a rare fallback, not part of normal use: at most about one drag per 5 minutes of gameplay, and no
+line on screen for more than ~2 s. The iPhone CRT Sync Camera works without a white screen, and
+its hold also takes corrections from the user, so neither is a dead end.
+
+1. **Tell the sliver from look-alikes by shape.** The sliver crosses the whole screen width; glare and
+   picture details mostly don't. Measure the camera's roll during calibration (where the band edge is
+   in left, middle and right strips), then only accept lines that appear at matching places in all three.
+   Model look-alikes of both kinds in HoldSim.
+2. **Drag to correct, and learn from it.** Drag the line off the screen directly on the preview. A drag
+   is a sighting the app can trust (a glare line can't fake it), so the tracker re-anchors on where the
+   line was grabbed and revises the drift. HoldSim gets a simulated user who drags when the line has
+   been showing for 2 s, and reports drags per 5 minutes.
+3. **Lock on any picture.** Use the picture-independent pieces that exist as fallbacks today as the
+   main path: band speed from frame-to-frame ratios (BandMotion) for the two-point and mix steps; the
+   screen's extent from where the sweep modulates rows over time rather than from brightness; the sliver
+   at the sync exposure found by nudging (locateByNudge); drift followed the same way. White stays
+   the fastest, most accurate case.
+4. **Test sessions with a fixed routine and a cut-off.** Same setup each time, focus set before Ready,
+   ~2 minutes of white, menu and game, Camera check once. Goal as above. If three sessions after step 3
+   don't get there, ship automatic lock plus easy dragging as the product.
+
+Each step ships only after the simulator scenarios pass and the build notes say what is untested on
+hardware ([TESTING.md](TESTING.md)).
+
 ## Milestones
 
 Each milestone ends with an installable pre-release.
