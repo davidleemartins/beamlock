@@ -101,3 +101,12 @@ Built `HoldSim` (see TESTING.md) and replayed the 0.8.2 test. It reproduced it (
 - The drift sigma after calibration (0.15 px/s) was far too confident; the tracker then dismissed the first sighting as a position error. Now 0.6, and the re-anchor gate is 6σ (min 80 px).
 - The hold didn't look in the 12 px next to the screen edge, which is exactly where a drifting line comes back: 5.3% → 1.2% visible when it looks to within 4 px.
 - Probe confirmation ignored the drift between the two probes (each waits for a burst round): real hits were rejected. Now drift-aware, with one retry, and probes every 8 s of busy picture instead of 20.
+
+## 0.8.4-sync-v2 test, locked on white (Dec 1)
+
+- Step-measured gs (-0.0343, -0.0286, -0.0298 → -0.02975) was 14% below g (-0.03469): band cycle 495 px instead of 577, hidden zone 172 instead of 254. g agreed to ±1% across three tests (-0.03423, -0.03395, -0.03469); the steps scatter ±15%. The readout speed doesn't depend on exposure, so 0.8.5 uses gs = g and the steps only as a sanity check (within 0.6–1.6×).
+- A line-like feature near the bottom edge (preview ~78–105, moving as focus changed the framing) was taken for the sliver several times: once directly ("seen at 92.5"), once by a check that found nothing and fell back to the expected place ("confirmed sliver at 94.7"), once by a probe pair. Corrections made from those moved the real line into view (on white ~160–167 s).
+- Shortening test: moved 9.6 px of an expected ~25 → not used. Possibly a partial limit (~75 µs per frame); not followed up yet.
+- 0.8.5: gs = g; a check only confirms if a line is found where the nudge took it; edge marks follow a wandering feature (±12 px); a line near a known edge feature is always checked rather than accepted. HoldSim with a wandering feature: 1.5% visible without it, 3.7% with it.
+- Tried and rejected in HoldSim: marking the whole range a feature wandered over (hid the real line passing through it: 17%); re-testing edge features periodically (6.8%); a 20-batch mix for faster nudges (4.6%).
+- Next: tell the sliver from look-alikes by shape: the sliver crosses the whole screen width, glare and picture details mostly don't. Needs the camera's roll measured during calibration.

@@ -36,7 +36,7 @@ class StaticMarks {
     fun add(x: Double, now: Long) { xs += x; at += now }
     val positions: List<Double> get() = xs
 
-    private fun nearEdge(x: Double): Boolean {
+    fun nearEdge(x: Double): Boolean {
         val scr = screen ?: return false
         val edge = (scr.last - scr.first) * 0.12
         return x < scr.first + edge || x > scr.last - edge
@@ -45,14 +45,26 @@ class StaticMarks {
     /**
      * Edge features stay ignored; one in the middle of the screen is only ignored for
      * 30 s, so a mistake can't hide the real sliver for the rest of a recording.
+     *
+     * Edge features wander: in the 0.8.4 test one near the bottom edge was seen at 78, 88,
+     * 92, 95 and 105 px as focus changed the framing, slipped past ±9 px marks and was taken
+     * for the sliver again and again. So an edge mark follows the feature when it's seen
+     * within ±[EDGE_TOL] px. (Marking the whole range it wandered over was tried: in
+     * HoldSim it hid the real line passing through that strip for tens of seconds.)
      */
     fun isStatic(x: Double, now: Long): Boolean {
         if (screen == null) return xs.any { abs(it - x) <= 9 }
-        return xs.indices.any { i -> abs(xs[i] - x) <= 9 && (nearEdge(xs[i]) || now - at[i] < 30_000) }
+        for (i in xs.indices) {
+            if (nearEdge(xs[i]) && abs(xs[i] - x) <= EDGE_TOL) { xs[i] = 0.7 * xs[i] + 0.3 * x; return true }
+            if (abs(xs[i] - x) <= 9 && now - at[i] < 30_000) return true
+        }
+        return false
     }
 
     /** A line near the screen's edge, close to a known edge feature: probably that feature. */
-    fun looksLikeEdgeFeature(x: Double): Boolean = nearEdge(x) && xs.any { abs(it - x) <= 20 }
+    fun looksLikeEdgeFeature(x: Double): Boolean = nearEdge(x) && xs.any { nearEdge(it) && abs(it - x) <= EDGE_TOL + 8 }
+
+    companion object { const val EDGE_TOL = 12.0 }
 }
 
 /**
@@ -95,15 +107,17 @@ class Holder(
      * it. Edges and glare stay put; those are marked static. Returns the sliver's new
      * position, or null if it wasn't the sliver (or a check ran in the last 3 s).
      */
-    suspend fun verify(x: Double, force: Boolean = false): Double? {
+    suspend fun verify(x: Double, force: Boolean = false, driftPxPerS: Double = 0.0): Double? {
         if (marks.looksLikeEdgeFeature(x)) return null
         // Each test nudge shifts the sliver a little; don't let repeated checks add up.
         if (!force && io.now() - lastVerify < 3000) return null
         lastVerify = io.now()
         val smallUs = smallUs()
+        val t0 = io.now()
         io.shift(smallUs)
         io.sleep(200)
         val after = io.look(400).first
+        val dt = (io.now() - t0) / 1000.0
         if (after.any { abs(it - x) <= 3 }) {
             marks.add(x, io.now())
             // Undo the test nudge.
@@ -111,9 +125,19 @@ class Holder(
             io.say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
             return null
         }
-        val expected = x + gs * smallUs
+        // Only a line found where the nudge should have taken it counts. (It used to fall back
+        // to the expected place when nothing was found, so a feature that came and went got
+        // "confirmed" as the sliver: 0.8.4 test, 106.7 s.)
+        // The test nudge waits for a burst round, so allow for the drift meanwhile.
+        val expected = x + gs * smallUs + driftPxPerS * dt
         val moved = after.filterNot { static(it) }.minByOrNull { abs(it - expected) }
-        return if (moved != null && abs(moved - expected) <= 10) moved else expected
+        if (moved == null || abs(moved - expected) > 10) {
+            // Not the sliver as far as we can tell; put back the test nudge's effect on the real one.
+            io.shift(if (canShorten) -smallUs else periodUs - smallUs)
+            io.say("check at %.1f inconclusive (nothing moved there); ignoring it".format(x))
+            return null
+        }
+        return moved
     }
 
     fun smallUs() = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
@@ -186,11 +210,15 @@ class Holder(
                 else {
                     // Nearest line to where we expect the sliver; far from the prediction, check it moves first.
                     val cand = seen.minBy { abs(pt.delta(pt.pos, it)) }
-                    if (abs(pt.delta(pt.pos, cand)) <= 30 + 3 * pt.posSigma) {
+                    // Take it as a sighting straight away only if it's close to the prediction and not
+                    // in an edge strip with known features; otherwise check that it moves first.
+                    // (0.8.4: with ±60 px uncertainty, a glare line 135 px off was accepted unchecked.)
+                    val near = abs(pt.delta(pt.pos, cand)) <= 30 + 3 * pt.posSigma
+                    if (near && !marks.looksLikeEdgeFeature(cand)) {
                         val innov = pt.sighted(cand)
                         io.say("hold: seen at %.1f (innovation %+.1f px), drift now %+.2f ±%.2f".format(cand, innov, pt.drift, pt.driftSigma))
                     } else {
-                        val moved = verify(cand, force = true)
+                        val moved = verify(cand, force = true, driftPxPerS = pt.drift)
                         scanStep(pt, last)
                         if (moved != null) {
                             pt.moved(gs * smallUs())

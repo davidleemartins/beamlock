@@ -504,8 +504,15 @@ class SyncEngine(
         say("sync sensitivity: %s px/us from %d steps of %.0f us (g %.5f)".format(obs.joinToString { "%.5f".format(it) }, obs.size, stepUs, g))
         if (obs.isEmpty()) return false
         val m = obs.sorted()[obs.size / 2]
-        if (!(m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3)) return false
-        gs = m
+        // The steps only prove the sliver follows the timing as it should. The number itself
+        // comes from g: how far a line moves per µs of phase is the sensor's readout speed,
+        // whatever the exposure, and g (from two drift speeds over seconds) agreed to ±1%
+        // across three TV tests, while these 25 px steps scattered ±15% (0.8.4 test: median
+        // 14% low, which made the band cycle 495 px instead of 577 and every wrap-around wrong).
+        if (!(m * g > 0 && abs(m) > abs(g) * 0.6 && abs(m) < abs(g) * 1.6)) {
+            say("sync sensitivity: steps (median %.5f) don't fit g %.5f".format(m, g)); return false
+        }
+        gs = g
         // Can we move the sliver backwards by shortening frames? Then hold corrections go
         // the short way instead of a whole cycle round. Test it on the sliver we just followed.
         val from = x
@@ -654,11 +661,8 @@ class SyncEngine(
         val expected = gs * shiftUs
         if (abs(moved) < 3) return
         val obs = moved / shiftUs
-        // Same direction and not a wrap-around: refine the estimate.
-        if (obs * gs > 0 && abs(obs) > abs(gs) * 0.4 && abs(obs) < abs(gs) * 2.5) {
-            gs = 0.5 * gs + 0.5 * obs
-            say("learn: moved %.1f px (expected %.1f); gs now %.5f".format(moved, expected, gs))
-        } else say("learn: moved %.1f px (expected %.1f); ignored".format(moved, expected))
+        // Logged only: gs is the readout speed (g); a single move is too noisy to change it.
+        say("learn: moved %.1f px (expected %.1f, %.5f px/us observed)".format(moved, expected, obs))
     }
 
     /**

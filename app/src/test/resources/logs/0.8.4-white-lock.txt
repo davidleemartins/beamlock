@@ -1,0 +1,50 @@
+Beamlock 0.8.4-sync-v2 on Fairphone Fairphone 6, Android 16
+rate NES / SNES 60.09880065917969 Hz, half rate false
+
+    1.55  camera 0: iso 100..6400, sensor 90 deg, realtime ts true
+    1.55  lock: NES / SNES 60.09880065917969 Hz, half rate false, wait for CRT true
+   40.71  search: Ready tapped (CRT seen: true)
+   46.08  sweep: axis 1 of 467 px, screen 70..393, search 82..381; iso 100
+   51.99  two-point: f0 16639267 ns s0 +21.51, +20us s1 -20.19 px/s; g -0.03469 px/us
+   56.98  steps: fA 16643584 +17.05 px/s, fB 16655584 -22.86 px/s
+   60.63  mix 25/60: drift +0.74 px/s (want sign +1)
+   68.12  sync sensitivity: -0.03433, -0.02856, -0.02975 px/us from 3 steps of 721 us (g -0.03469)
+   70.15  shorten test: sliver 197.2, expected 218.6, saw 206.8; shortening not used
+   78.98  sync drift: couldn't follow the sliver (7 points); keeping +0.74 px/s
+   79.51  sync: iso 100, band cycle 495 px, screen 323 px, hidden zone 172 px
+   82.05  hide: lines [232.95201592629869], moving 223.3 to target 479.0, nudge 8045 us
+   84.39  hidden
+   84.39  hold: tracker cycle 495 px, screen 70..393, drift +0.74 ±1.00 px/s, gs -0.02975, shortening off
+   84.51  focus: 2.4662757
+   86.19  hold: confirmed sliver at 372.1 (innovation -93.2 px), drift now +0.74 ±1.00
+   86.19  hold: predicted at 372.1, moving +107.0 px (nudge 13052 us)
+   88.62  record: period 16648584.0 ns, hint 0, audio true
+   90.42  hold: confirmed sliver at 60.0 (innovation +88.0 px), drift now +0.74 ±1.00
+   90.42  hold: predicted at 60.0, moving -76.1 px (nudge 2559 us)
+   98.33  hold: probe found no sliver (hidden); predicted 460.0
+  101.88  static feature at 77.9 (didn't move with a 504 us test nudge); ignoring it
+  106.70  hold: confirmed sliver at 94.7 (innovation +138.9 px), drift now +0.74 ±1.00
+  106.70  hold: predicted at 94.7, moving -110.9 px (nudge 3727 us)
+  112.48  focus: 1.4662757
+  114.57  hold: probe found no sliver (hidden); predicted 459.9
+  114.57  hold: predicted 459.9 ±14.0 px, drift +0.74 ±1.01 px/s, 3 sightings
+  114.67  focus: 2.4662757
+  119.89  focus: auto
+  120.75  refocus: af state 5, focus 2.4752474
+  120.83  focus: 3.4752474
+  144.68  hold: probe found the sliver at 88.0 over a busy picture, confirmed (innovation +151.1 px)
+  144.68  hold: predicted at 87.6, moving -103.8 px (nudge 3488 us)
+  146.19  hold: predicted 479.1 ±10.6 px, drift +4.36 ±0.32 px/s, 4 sightings
+  152.75  hold: probe saw something at 91.0 but a second probe didn't confirm it (saw 96.0, expected 74.8 ±10); ignoring
+  160.82  hold: probe saw something at 83.0 but a second probe didn't confirm it (saw 101.0, expected 67.0 ±10); ignoring
+  164.37  static feature at 104.8 (didn't move with a 504 us test nudge); ignoring it
+  167.21  hold: confirmed sliver at 228.6 (innovation -233.7 px), drift now +4.36 ±0.50
+  167.21  hold: predicted at 228.6, moving -244.8 px (nudge 8228 us)
+  169.18  hold: seen at 92.5 (innovation +100.1 px), drift now +4.44 ±0.50
+  169.18  hold: predicted at 91.9, moving -108.0 px (nudge 3631 us)
+  176.09  hold: predicted at 14.5, moving -30.7 px (nudge 1031 us)
+  176.71  hold: predicted 479.1 ±11.9 px, drift +4.44 ±0.50 px/s, 6 sightings
+  179.40  hold: confirmed sliver at 360.3 (innovation -118.5 px), drift now +4.44 ±0.50
+  179.40  hold: predicted at 360.3, moving +118.8 px (nudge 12655 us)
+  184.95  static feature at 388.1 (didn't move with a 504 us test nudge); ignoring it
+  186.75  hold: predicted at 16.5, moving -32.6 px (nudge 1097 us)

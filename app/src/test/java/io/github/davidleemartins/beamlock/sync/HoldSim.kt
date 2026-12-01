@@ -44,7 +44,12 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val sightNoisePx: Double = 1.5,
         val probeFalseRate: Double = 0.15,
         val missRate: Double = 0.05,          // a plain-picture look that misses the line anyway
+        /** Features that look like lines, don't move with nudges, wander (e.g. with focus) and come and go. */
+        val falseFeatures: List<FalseFeature> = emptyList(),
     )
+
+    /** A line-like feature at [centre] ± [wander] px (period [periodS]), seen in [showRate] of plain looks. */
+    data class FalseFeature(val centre: Double, val wander: Double = 0.0, val periodS: Double = 40.0, val showRate: Double = 0.6)
 
     data class Belief(
         val gs: Double,
@@ -138,6 +143,10 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
     private fun seenLines(): List<Double> {
         val out = ArrayList<Double>()
         for (s in truth.statics) if (s.toInt() in truth.region) out += s + 0.3 * gauss()
+        for (f in truth.falseFeatures) {
+            val x = f.centre + f.wander * kotlin.math.sin(2 * Math.PI * clock / 1000.0 / f.periodS)
+            if (rnd.nextDouble() < f.showRate && x.toInt() in truth.region) out += x + gauss()
+        }
         val p = truePos()
         if (onScreen(p) && p.toInt() in truth.region && rnd.nextDouble() > truth.missRate) out += p + truth.sightNoisePx * gauss()
         return out
