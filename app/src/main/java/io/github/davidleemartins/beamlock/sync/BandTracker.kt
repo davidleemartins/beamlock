@@ -286,6 +286,28 @@ object BandTracker {
     /** Lines found, and whether the picture was too busy to tell (then [lines] is empty). */
     data class Scan(val lines: List<Double>, val busy: Boolean)
 
+    /**
+     * How line-like each position is: the summed per-channel difference from the local median
+     * ([window] px each side), inside [region]; 0 outside. What [scanLines] picks lines from.
+     */
+    fun lineStrength(r: FloatArray, g: FloatArray, b: FloatArray, region: IntRange, window: Int = 12): DoubleArray {
+        val n = r.size
+        val lo = max(0, region.first)
+        val hi = min(n - 1, region.last)
+        fun highPass(p: FloatArray): DoubleArray {
+            val sm = smooth(p, 1)
+            return DoubleArray(n) { i ->
+                if (i < lo || i > hi) 0.0 else {
+                    val a = max(lo, i - window); val z = min(hi, i + window)
+                    val local = (a..z).map { sm[it] }.sorted()
+                    sm[i] - local[local.size / 2]
+                }
+            }
+        }
+        val hr = highPass(r); val hg = highPass(g); val hb = highPass(b)
+        return DoubleArray(n) { abs(hr[it]) + abs(hg[it]) + abs(hb[it]) }
+    }
+
     fun scanLines(
         r: FloatArray, g: FloatArray, b: FloatArray,
         region: IntRange,
@@ -298,18 +320,7 @@ object BandTracker {
         val lo = max(0, region.first)
         val hi = min(n - 1, region.last)
         if (hi - lo < 10) return Scan(emptyList(), false)
-        fun highPass(p: FloatArray): DoubleArray {
-            val sm = smooth(p, 1)
-            return DoubleArray(n) { i ->
-                if (i < lo || i > hi) 0.0 else {
-                    val a = max(lo, i - window); val z = min(hi, i + window)
-                    val local = (a..z).map { sm[it] }.sorted()
-                    sm[i] - local[local.size / 2]
-                }
-            }
-        }
-        val hr = highPass(r); val hg = highPass(g); val hb = highPass(b)
-        val d = DoubleArray(n) { abs(hr[it]) + abs(hg[it]) + abs(hb[it]) }
+        val d = lineStrength(r, g, b, region, window)
         val used = BooleanArray(n)
         val out = ArrayList<Double>()
         val maxWidth = (hi - lo) * maxWidthFraction

@@ -20,6 +20,10 @@ class Prefs(context: Context) {
     var halfRate: Boolean
         get() = p.getBoolean("halfRate", false)
         set(v) = p.edit().putBoolean("halfRate", v).apply()
+    /** Readout-speed readings (px/µs) from past locks; see ReadoutMemory. */
+    var readoutHistory: String
+        get() = p.getString("readoutHistory", "")!!
+        set(v) = p.edit().putString("readoutHistory", v).apply()
     var muted: Boolean
         get() = p.getBoolean("muted", false)
         set(v) = p.edit().putBoolean("muted", v).apply()

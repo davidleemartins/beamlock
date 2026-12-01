@@ -103,7 +103,10 @@ class Controller(private val context: Context, private val scope: CoroutineScope
                 }
                 cam.open(texture, pipe.inputSurface)
                 log("camera ${cam.cameraId}: iso ${cam.isoRange}, sensor ${cam.sensorOrientation} deg, realtime ts ${cam.realtimeTimestamps}")
-                val e = SyncEngine(cam, { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }, ::log)
+                val e = SyncEngine(cam, { view?.let { v -> if (v.isAvailable) v.getBitmap(v.width / 4, v.height / 4) else null } }, ::log,
+                    io.github.davidleemartins.beamlock.sync.ReadoutMemory(
+                        { io.github.davidleemartins.beamlock.sync.ReadoutMemory.parse(prefs.readoutHistory) },
+                        { prefs.readoutHistory = io.github.davidleemartins.beamlock.sync.ReadoutMemory.format(it) }))
                 engine = e
                 _state.update { it.copy(cameraReady = true, cameraError = null) }
                 statusJob = scope.launch {

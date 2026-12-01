@@ -54,6 +54,8 @@ class SyncEngine(
     private val grab: () -> Bitmap?,
     /** Diagnostic log (shared from Settings). */
     private val say: (String) -> Unit = {},
+    /** Readout-speed readings remembered across locks (null in tests: this lock's own readings only). */
+    private val readout: ReadoutMemory? = null,
 ) {
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status
@@ -88,11 +90,9 @@ class SyncEngine(
             (a.first + (w * 0.65).toInt())..(a.first + (w * 0.85).toInt())
     }
 
-    private fun stripLines(b: Bitmap, strip: IntRange, reg: IntRange): List<Double> = stripScan(b, strip, reg).lines
-
-    private fun stripScan(b: Bitmap, strip: IntRange, reg: IntRange): BandTracker.Scan {
+    private fun stripStrength(b: Bitmap, strip: IntRange, reg: IntRange): DoubleArray {
         val (r, g, bl) = Profiles.channels(b, axis, strip)
-        return BandTracker.scanLines(r, g, bl, reg)
+        return BandTracker.lineStrength(r, g, bl, reg)
     }
 
     /**
@@ -102,15 +102,23 @@ class SyncEngine(
     private suspend fun measureShape(x: Double) {
         shape = null
         val st = strips() ?: run { say("shape: couldn't find the screen's width; look-alike check off"); return }
-        val mains = ArrayList<Double>(); val lefts = ArrayList<List<Double>>(); val rights = ArrayList<List<Double>>()
+        val reg = region!!
+        val mains = ArrayList<Double>(); val lefts = ArrayList<DoubleArray>(); val rights = ArrayList<DoubleArray>()
         frames(800) { b ->
             val (r, g, bl) = Profiles.channels(b, axis)
-            val m = BandTracker.scanLines(r, g, bl, region!!).lines.minByOrNull { abs(it - x) }?.takeIf { abs(it - x) <= 12 } ?: return@frames
-            mains += m; lefts += stripLines(b, st.first, region!!); rights += stripLines(b, st.second, region!!)
+            val m = BandTracker.scanLines(r, g, bl, reg).lines.minByOrNull { abs(it - x) }?.takeIf { abs(it - x) <= 12 } ?: return@frames
+            mains += m; lefts += stripStrength(b, st.first, reg); rights += stripStrength(b, st.second, reg)
         }
-        shape = LineShape.measure(mains, lefts, rights)
+        shape = LineShape.measure(mains, lefts, rights, reg)
         val s = shape
-        if (s == null) say("shape: couldn't follow the sliver across the screen (${mains.size} frames); look-alike check off")
+        if (s == null) {
+            // Say why, so the next log shows what to fix.
+            fun side(ps: List<DoubleArray>) = ps.indices.count { i ->
+                LineShape.peak(ps[i], (mains[i] - 30).toInt(), (mains[i] + 30).toInt(), reg)?.let { ps[i][it] >= LineShape.threshold(ps[i], reg) } == true }
+            say("shape: couldn't follow the sliver across the screen: %d frames with it in the middle, %d/%d with it standing out on the left/right, %d/%d too busy; strips %s and %s of %s; look-alike check off".format(
+                mains.size, side(lefts), side(rights), lefts.count { LineShape.unreadable(it, reg) }, rights.count { LineShape.unreadable(it, reg) },
+                st.first, st.second, across))
+        }
         else say("shape: sliver at %+.1f / %+.1f px in the side strips (%d frames); look-alike check on".format(s.leftOffset, s.rightOffset, mains.size))
     }
     private var gs = 0.0                      // px per µs at the sync exposure (measured on the sliver)
@@ -376,9 +384,8 @@ class SyncEngine(
                 total++; if (sc.busy) busy++
                 var lines = sc.lines
                 if (sh != null && sh.enabled && st != null && lines.isNotEmpty()) {
-                    val l = stripScan(b, st.first, reg); val rr = stripScan(b, st.second, reg)
                     val wasOn = sh.enabled
-                    lines = sh.filter(lines, l.lines, l.busy, rr.lines, rr.busy, now())
+                    lines = sh.filter(lines, stripStrength(b, st.first, reg), stripStrength(b, st.second, reg), reg, now())
                     if (wasOn && !sh.enabled) say("shape: it rejected nearly every line, so it's the check that's wrong here; look-alike check off")
                 }
                 perFrame += lines
@@ -459,9 +466,10 @@ class SyncEngine(
         marks.screen = screen
         // A screen found much smaller than the view means the sweep only saw the bright parts
         // of a picture (0.8.1 on game graphics: 136 of 467 px, then a lock that couldn't hold).
-        // Every white-screen lock so far found 316+ px.
+        // Every white-screen lock so far found 316+ px (68%); the 0.8.10 game-graphics lock
+        // that got through at 0.45 found 222 px (48%).
         val found = screen!!
-        if (found.last - found.first < maxP.size * 0.45)
+        if (found.last - found.first < maxP.size * 0.55)
             throw Failure("Couldn't see the whole CRT screen. Show a plain, bright picture (a white or light screen), not game graphics, and get the whole CRT in view.")
         // The screen's extent the other way, for the side strips of the shape check.
         across = BandTracker.screenRegion(if (axis == 0) mc else mr, 0.0)
@@ -479,6 +487,11 @@ class SyncEngine(
         if (abs(s1 - s0) < 8.0 / k) throw Failure("The band didn't respond to timing changes. Lock on a plain, bright picture (a white or light screen), not game graphics, and check the refresh rate.")
         g = BandTracker.pxPerMicrosecond(s0, s1, delta, fps)
         say("two-point: f0 %d ns s0 %+.2f, +20us s1 %+.2f px/s; g %.5f px/us".format(f0, s0, s1, g))
+        if (readout != null && !readout.plausible(g)) {
+            say("readout: g %.5f doesn't fit this phone's past locks (median %s of %d)".format(g,
+                readout.median()?.let { "%.5f".format(it) } ?: "-", readout.values().size))
+            throw Failure("The timing readings don't look right. Lock on a plain, bright picture (a white or light screen), not game graphics, and keep the phone still until it's locked.")
+        }
         val fStar = BandTracker.zeroDriftFrameDuration(f0, s0, delta, s1)
         if (!fStar.isFinite() || abs(fStar - f0) > 300_000) throw Failure("The measured timing doesn't fit ${Presets.label(hz)}. Check the refresh rate.")
         _status.update { it.copy(periodNs = fStar / k, hz = 1e9 * k / fStar) }
@@ -527,11 +540,11 @@ class SyncEngine(
         gs = g
         bringIntoView()
         if (!measureSyncSensitivity()) {
-            // The steps are only a sanity check now (the hold uses g, the readout speed), so
+            // The steps are mainly a sanity check (the value used comes from ReadoutMemory), so
             // carry on: refusing here stopped every lock in the 0.8.6/0.8.7 tests. Game-graphics
             // locks like 0.8.1's are caught by the screen-size check after the sweep instead.
-            gs = g
-            say("sync sensitivity: steps didn't confirm it; using g %.5f".format(g))
+            gs = pickGs(Double.NaN)
+            say("sync sensitivity: steps didn't confirm it")
         }
         bringIntoView()
         measureSyncDrift(full)
@@ -551,6 +564,22 @@ class SyncEngine(
      * known nudge. This is the number hiding depends on, so it's measured on the sliver
      * itself rather than trusted from the half-exposure band edges.
      */
+    /** This lock's step median [steps] (NaN if none) to remember once locked. */
+    private var lastSteps = Double.NaN
+
+    /**
+     * The px/µs the hold uses: the median of this phone's past locks and this lock's two
+     * readings (see [ReadoutMemory]), or g alone before there's any history.
+     */
+    private fun pickGs(steps: Double): Double {
+        lastSteps = steps
+        val fresh = if (steps.isFinite() && steps * g > 0) doubleArrayOf(g, steps) else doubleArrayOf(g)
+        val v = readout?.choose(*fresh) ?: g
+        say("readout: g %.5f, steps %s, %d past readings → using %.5f".format(g,
+            if (steps.isFinite()) "%.5f".format(steps) else "-", readout?.values()?.size ?: 0, v))
+        return v
+    }
+
     private suspend fun measureSyncSensitivity(): Boolean {
         // Every hold correction is sized with gs, and corrections that keep cancelling the
         // same drift turn a 25% error in gs into a steady creep (HoldSimulatorTest). So take
@@ -590,15 +619,13 @@ class SyncEngine(
         say("sync sensitivity: %s px/us from %d steps of %.0f us (g %.5f)".format(obs.joinToString { "%.5f".format(it) }, obs.size, stepUs, g))
         if (obs.isEmpty()) return false
         val m = obs.sorted()[obs.size / 2]
-        // The steps only prove the sliver follows the timing as it should. The number itself
-        // comes from g: how far a line moves per µs of phase is the sensor's readout speed,
-        // whatever the exposure, and g (from two drift speeds over seconds) agreed to ±1%
-        // across three TV tests, while these 25 px steps scattered ±15% (0.8.4 test: median
-        // 14% low, which made the band cycle 495 px instead of 577 and every wrap-around wrong).
+        // The steps mainly prove the sliver follows the timing as it should. Both they and g
+        // scatter from lock to lock (±20%), so the value used is the median over this phone's
+        // locks (pickGs, ReadoutMemory).
         if (!(m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3)) {
             say("sync sensitivity: steps (median %.5f) don't fit g %.5f".format(m, g)); return false
         }
-        gs = g
+        gs = pickGs(m)
         x?.let { measureShape(it) }
         // Can we move the sliver backwards by shortening frames? Then hold corrections go
         // the short way instead of a whole cycle round. Test it on the sliver we just followed.
@@ -754,6 +781,8 @@ class SyncEngine(
             seen = after.filterNot { isStatic(it) }
         }
         say("hidden")
+        // A completed lock's readings join the phone's history.
+        readout?.remember(*(if (lastSteps.isFinite() && lastSteps * g > 0) doubleArrayOf(g, lastSteps) else doubleArrayOf(g)))
         _status.update { it.copy(phase = Phase.Locked, progress = 1f, bandVisible = false) }
     }
 

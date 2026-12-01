@@ -41,6 +41,12 @@ simulator didn't predict, the simulator gets fixed first, then the code.
 Each test build's notes list which changes haven't run on hardware yet, and which log
 lines show whether they worked.
 
+## What isn't unit-tested
+
+Besides calibration (below): `ReadoutMemory` and `LineShape` have unit tests with numbers
+from the TV logs, but whether the new shape check measures the real sliver, and how the
+remembered readout behaves over many locks, only shows in TV logs.
+
 ## What isn't simulated
 
 Calibration (sweep, two-point, mix, sensitivity steps, hide) runs only on the real camera. A
