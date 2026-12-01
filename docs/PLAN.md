@@ -83,7 +83,7 @@ is a rare fallback, not part of normal use: at most about one drag per 5 minutes
 line on screen for more than ~2 s. The iPhone CRT Sync Camera works without a white screen, and
 its hold also takes corrections from the user, so neither is a dead end.
 
-1. **Tell the sliver from look-alikes by shape.** The sliver crosses the whole screen width; glare and
+1. **(Built in 0.8.6, untested on the TV.) Tell the sliver from look-alikes by shape.** The sliver crosses the whole screen width; glare and
    picture details mostly don't. Measure the camera's roll during calibration (where the band edge is
    in left, middle and right strips), then only accept lines that appear at matching places in all three.
    Model look-alikes of both kinds in HoldSim.

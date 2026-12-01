@@ -71,6 +71,45 @@ class SyncEngine(
      * comes back (5.3% visible vs 1.2%). Glare there gets marked static by Holder.verify.
      */
     private var lookRegion: IntRange? = null
+    /** The screen's extent across the band direction (where the side strips go). */
+    private var across: IntRange? = null
+    /** Shape check against look-alike lines, once measured on the sliver; null = off. */
+    private var shape: LineShape? = null
+    private var shapeRejected = 0
+    private var shapeLogAt = 0L
+
+    /** Side strips: 15–35% and 65–85% of the way across the screen. */
+    private fun strips(): Pair<IntRange, IntRange>? {
+        val a = across ?: return null
+        val w = a.last - a.first
+        if (w < 40) return null
+        return (a.first + (w * 0.15).toInt())..(a.first + (w * 0.35).toInt()) to
+            (a.first + (w * 0.65).toInt())..(a.first + (w * 0.85).toInt())
+    }
+
+    private fun stripLines(b: Bitmap, strip: IntRange, reg: IntRange): List<Double> {
+        val (r, g, bl) = Profiles.channels(b, axis, strip)
+        return BandTracker.scanLines(r, g, bl, reg).lines
+    }
+
+    /**
+     * Measure where the sliver at [x] shows in the side strips (see [LineShape]). Run while
+     * it's clearly visible on a plain picture, during calibration.
+     */
+    private suspend fun measureShape(x: Double) {
+        shape = null
+        val st = strips() ?: run { say("shape: couldn't find the screen's width; look-alike check off"); return }
+        val mains = ArrayList<Double>(); val lefts = ArrayList<List<Double>>(); val rights = ArrayList<List<Double>>()
+        frames(800) { b ->
+            val (r, g, bl) = Profiles.channels(b, axis)
+            val m = BandTracker.scanLines(r, g, bl, region!!).lines.minByOrNull { abs(it - x) }?.takeIf { abs(it - x) <= 12 } ?: return@frames
+            mains += m; lefts += stripLines(b, st.first, region!!); rights += stripLines(b, st.second, region!!)
+        }
+        shape = LineShape.measure(mains, lefts, rights)
+        val s = shape
+        if (s == null) say("shape: couldn't follow the sliver across the screen (${mains.size} frames); look-alike check off")
+        else say("shape: sliver at %+.1f / %+.1f px in the side strips (%d frames); look-alike check on".format(s.leftOffset, s.rightOffset, mains.size))
+    }
     private var gs = 0.0                      // px per µs at the sync exposure (measured on the sliver)
     private var g = 0.0           // px per µs of phase
     private var pattern: List<Long> = emptyList()
@@ -316,11 +355,24 @@ class SyncEngine(
         override suspend fun look(ms: Long): Pair<List<Double>, Boolean> {
             val perFrame = ArrayList<List<Double>>()
             var busy = 0; var total = 0
+            val sh = shape; val st = strips()
             frames(ms) { b ->
                 val (r, gr, bl) = Profiles.channels(b, axis)
-                val sc = BandTracker.scanLines(r, gr, bl, lookRegion ?: region!!)
+                val reg = lookRegion ?: region!!
+                val sc = BandTracker.scanLines(r, gr, bl, reg)
                 total++; if (sc.busy) busy++
-                perFrame += sc.lines
+                var lines = sc.lines
+                if (sh != null && st != null && lines.isNotEmpty()) {
+                    val keep = sh.fullWidth(lines, stripLines(b, st.first, reg), stripLines(b, st.second, reg))
+                    shapeRejected += lines.size - keep.size
+                    lines = keep
+                }
+                perFrame += lines
+            }
+            if (shapeRejected > 0 && now() - shapeLogAt > 30_000) {
+                shapeLogAt = now()
+                say("shape: ignored $shapeRejected line sightings that didn't cross the screen")
+                shapeRejected = 0
             }
             return BandTracker.clusterLines(perFrame) to (total > 0 && busy * 2 > total)
         }
@@ -341,7 +393,7 @@ class SyncEngine(
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
-        marks.clear(); marks.screen = null; lookRegion = null
+        marks.clear(); marks.screen = null; lookRegion = null; across = null; shape = null
         focus = null
         val half = (t / 2).roundToLong()
         val f0 = (k * t).roundToLong()
@@ -391,6 +443,8 @@ class SyncEngine(
             ?: throw Failure("Couldn't find the CRT screen. Show a plain, bright picture (a white or light screen) and get the whole CRT in view.")
         screen = BandTracker.screenRegion(maxP, 0.0)
         marks.screen = screen
+        // The screen's extent the other way, for the side strips of the shape check.
+        across = BandTracker.screenRegion(if (axis == 0) mc else mr, 0.0)
         say("sweep: axis $axis of ${maxP.size} px, screen ${screen}, search ${region}; iso $iso")
 
         // 3. Two-point drift measurement.
@@ -513,6 +567,7 @@ class SyncEngine(
             say("sync sensitivity: steps (median %.5f) don't fit g %.5f".format(m, g)); return false
         }
         gs = g
+        x?.let { measureShape(it) }
         // Can we move the sliver backwards by shortening frames? Then hold corrections go
         // the short way instead of a whole cycle round. Test it on the sliver we just followed.
         val from = x
@@ -701,20 +756,27 @@ object Profiles {
 
     /** Per-channel (R, G, B) profiles along [axis], same sampling as [profile]. */
     fun channels(bmp: Bitmap, axis: Int): Triple<FloatArray, FloatArray, FloatArray> {
+        val other = if (axis == 0) bmp.width else bmp.height
+        return channels(bmp, axis, (other * 0.35).toInt() until (other * 0.65).toInt())
+    }
+
+    /** Per-channel profiles along [axis], averaged over [across] (the other direction). */
+    fun channels(bmp: Bitmap, axis: Int, across: IntRange): Triple<FloatArray, FloatArray, FloatArray> {
         val w = bmp.width; val h = bmp.height
         val px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         val len = if (axis == 0) h else w
+        val lim = (if (axis == 0) w else h) - 1
+        val a0 = across.first.coerceIn(0, lim); val a1 = across.last.coerceIn(a0, lim)
         val r = FloatArray(len); val g = FloatArray(len); val b = FloatArray(len)
         for (i in 0 until len) {
             var sr = 0f; var sg = 0f; var sb = 0f; var n = 0
-            if (axis == 0) {
-                var x = (w * 0.35).toInt(); val x1 = (w * 0.65).toInt()
-                while (x < x1) { val c = px[i * w + x]; sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF; n++; x += 2 }
-            } else {
-                var y = (h * 0.35).toInt(); val y1 = (h * 0.65).toInt()
-                while (y < y1) { val c = px[y * w + i]; sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF; n++; y += 2 }
+            var k = a0
+            while (k <= a1) {
+                val c = if (axis == 0) px[i * w + k] else px[k * w + i]
+                sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF; n++; k += 2
             }
+            if (n == 0) n = 1
             r[i] = sr / n; g[i] = sg / n; b[i] = sb / n
         }
         return Triple(r, g, b)

@@ -110,3 +110,10 @@ Built `HoldSim` (see TESTING.md) and replayed the 0.8.2 test. It reproduced it (
 - 0.8.5: gs = g; a check only confirms if a line is found where the nudge took it; edge marks follow a wandering feature (±12 px); a line near a known edge feature is always checked rather than accepted. HoldSim with a wandering feature: 1.5% visible without it, 3.7% with it.
 - Tried and rejected in HoldSim: marking the whole range a feature wandered over (hid the real line passing through it: 17%); re-testing edge features periodically (6.8%); a 20-batch mix for faster nudges (4.6%).
 - Next: tell the sliver from look-alikes by shape: the sliver crosses the whole screen width, glare and picture details mostly don't. Needs the camera's roll measured during calibration.
+
+## Shape check (0.8.6)
+
+- `LineShape`: during calibration, where the sliver shows in two side strips (15–35% and 65–85% across the screen) relative to the main profile is measured on the real sliver (absorbs roll). In the hold, a line only counts if it also shows in both strips there (±6 px). Log: `shape: sliver at … in the side strips; look-alike check on`, and every 30 s `shape: ignored N line sightings that didn't cross the screen`.
+- The hold also acts only on a line seen in two looks in a row. Without that, the shape check made things worse in HoldSim (13% visible): the few look-alikes that slipped through were never marked static and were taken as sightings.
+- HoldSim, 24 seeds (the earlier 8-seed figures were optimistic; e.g. the 0.8.2 case is 2.4%, not 1.2%): 0.8.4 case with its wandering look-alike 4.7% → 2.6% visible; without a look-alike 1.9%. Assumes 10% of look-alike sightings still pass and 5% of real ones are lost.
+- Candidate, not done: a 20-batch mix (0.67 s rounds) looked better with the shape check (1.8%), but HoldSim doesn't model the coarser mix leaving more drift. Model that first.

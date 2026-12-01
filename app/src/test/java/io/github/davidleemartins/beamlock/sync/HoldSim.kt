@@ -46,10 +46,15 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val missRate: Double = 0.05,          // a plain-picture look that misses the line anyway
         /** Features that look like lines, don't move with nudges, wander (e.g. with focus) and come and go. */
         val falseFeatures: List<FalseFeature> = emptyList(),
+        /** With the shape check on: share of looks a look-alike still gets through, and the sliver doesn't. */
+        val shapeLeak: Double = 0.1,
+        val shapeMiss: Double = 0.05,
     )
 
     /** A line-like feature at [centre] ± [wander] px (period [periodS]), seen in [showRate] of plain looks. */
-    data class FalseFeature(val centre: Double, val wander: Double = 0.0, val periodS: Double = 40.0, val showRate: Double = 0.6)
+    data class FalseFeature(val centre: Double, val wander: Double = 0.0, val periodS: Double = 40.0, val showRate: Double = 0.6,
+                            /** Crosses the whole screen width like the sliver (passes the shape check). */
+                            val fullWidth: Boolean = false)
 
     data class Belief(
         val gs: Double,
@@ -59,6 +64,9 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val driftSigma: Double,
         val canShorten: Boolean,
         val staticMarks: List<Double> = emptyList(),
+        /** The app's look-alike check (LineShape) is on. */
+        val shapeCheck: Boolean = false,
+        val needSteady: Boolean = true,
     )
 
     private val rnd = Random(seed)
@@ -145,10 +153,12 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         for (s in truth.statics) if (s.toInt() in truth.region) out += s + 0.3 * gauss()
         for (f in truth.falseFeatures) {
             val x = f.centre + f.wander * kotlin.math.sin(2 * Math.PI * clock / 1000.0 / f.periodS)
-            if (rnd.nextDouble() < f.showRate && x.toInt() in truth.region) out += x + gauss()
+            val passes = !belief.shapeCheck || f.fullWidth || rnd.nextDouble() < truth.shapeLeak
+            if (rnd.nextDouble() < f.showRate && x.toInt() in truth.region && passes) out += x + gauss()
         }
         val p = truePos()
-        if (onScreen(p) && p.toInt() in truth.region && rnd.nextDouble() > truth.missRate) out += p + truth.sightNoisePx * gauss()
+        val miss = truth.missRate + if (belief.shapeCheck) truth.shapeMiss else 0.0
+        if (onScreen(p) && p.toInt() in truth.region && rnd.nextDouble() > miss) out += p + truth.sightNoisePx * gauss()
         return out
     }
 
@@ -201,7 +211,7 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val hidden = beliefCycle - (belief.screen.last - belief.screen.first)
         val pt = PhaseTracker(beliefCycle, belief.screen.first.toDouble(), belief.screen.last.toDouble(),
             belief.screen.last + hidden / 2, belief.drift, belief.driftSigma)
-        val h = Holder(ioOverride ?: io, marks, belief.screen, belief.gs, belief.periodUs, belief.canShorten)
+        val h = Holder(ioOverride ?: io, marks, belief.screen, belief.gs, belief.periodUs, belief.canShorten, belief.needSteady)
         try { runBlocking { h.hold(pt) } } catch (_: Done) {}
         if (printLog) log.forEach(::println)
         return Result(name, seconds, 100 * visibleMs / (seconds * 1000), episodes, longestEpisodeMs / 1000, shifts, longWayShifts)

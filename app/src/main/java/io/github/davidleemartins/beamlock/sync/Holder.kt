@@ -81,8 +81,11 @@ class Holder(
     private val periodUs: Double,
     /** Whether shortening frames moves the sliver as expected (tested during calibration). */
     private val canShorten: Boolean,
+    /** Act only on lines seen in two looks in a row. */
+    private val needSteady: Boolean = true,
 ) {
     private var lastVerify = 0L
+    private var lastSeen: List<Double> = emptyList()
 
     companion object {
         /**
@@ -204,12 +207,19 @@ class Holder(
                     } else io.say("hold: probe saw something at %.1f but a second probe didn't confirm it (saw %.1f, expected %.1f ±%.0f); ignoring".format(found, again, expect, tol))
                 } else io.say("hold: probe found no sliver (hidden); predicted %.1f".format(pt.pos))
             }
+            if (busy) lastSeen = emptyList()
             if (!busy) {
                 lastInfo = io.now()
+                // The sliver stays put from one look to the next; a flicker of glare or a picture
+                // detail usually doesn't. Act only on a line seen in two looks in a row (HoldSim:
+                // a look-alike that got through now and then was taken as a sighting and taught
+                // the tracker a false drift).
+                val steady = if (!needSteady) seen else seen.filter { x -> lastSeen.any { abs(it - x) <= 5 } }
+                lastSeen = seen
                 if (seen.isEmpty()) pt.notSeen()
-                else {
+                else if (steady.isNotEmpty()) {
                     // Nearest line to where we expect the sliver; far from the prediction, check it moves first.
-                    val cand = seen.minBy { abs(pt.delta(pt.pos, it)) }
+                    val cand = steady.minBy { abs(pt.delta(pt.pos, it)) }
                     // Take it as a sighting straight away only if it's close to the prediction and not
                     // in an edge strip with known features; otherwise check that it moves first.
                     // (0.8.4: with ±60 px uncertainty, a glare line 135 px off was accepted unchecked.)

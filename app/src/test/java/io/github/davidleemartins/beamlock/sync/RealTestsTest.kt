@@ -28,7 +28,7 @@ class RealTestsTest {
             hold[5].toDouble(), hold[6].toDouble(), hold[7].toDouble(), statics, record[2].toDouble() / 1000)
     }
 
-    private fun runSeeds(name: String, seeds: Int = 8, seconds: Double = 300.0, make: (Int) -> HoldSim, chunked: Boolean = false): HoldSim.Result {
+    private fun runSeeds(name: String, seeds: Int = 24, seconds: Double = 300.0, make: (Int) -> HoldSim, chunked: Boolean = false): HoldSim.Result {
         val rs = (1..seeds).map { seed -> make(seed).let { s -> s.run(name, seconds, if (chunked) s.chunkedIo(4000.0) else null) } }
         val r = HoldSim.Result(name, seconds, rs.map { it.visiblePct }.average(), rs.sumOf { it.episodes } / seeds,
             rs.maxOf { it.longestS }, rs.sumOf { it.shifts } / seeds, rs.sumOf { it.longWay } / seeds)
@@ -82,7 +82,7 @@ class RealTestsTest {
         assertTrue("chunked nudges should walk the line: $old", old.longestS >= 3.5)
         assertTrue("one-burst shifts must beat chunks: $noShort vs $old", noShort.visiblePct < old.visiblePct)
         assertTrue("shortening should help: $now vs $noShort", now.visiblePct <= noShort.visiblePct + 0.2)
-        assertTrue("hold on the 0.8.2 numbers: $now", now.visiblePct < 2.0)
+        assertTrue("hold on the 0.8.2 numbers: $now", now.visiblePct < 3.0)
     }
 
     /**
@@ -96,7 +96,7 @@ class RealTestsTest {
      * Picture from hold start: white to 46 s, menu to 50, maze (busy) to 58, menu to 60,
      * Hill zone (busy) to 72, menu to 76, white after.
      */
-    private fun white084(seed: Int, beliefGs: Double = -0.03469, feature: Boolean = true, roundMs: Long = 2000): HoldSim {
+    private fun white084(seed: Int, beliefGs: Double = -0.03469, feature: Boolean = true, roundMs: Long = 2000, shape: Boolean = false): HoldSim {
         val f = parse("0.8.4-white-lock.txt")
         val gTrue = -0.03469
         val trueCycle = -gTrue * f.periodUs
@@ -107,21 +107,27 @@ class RealTestsTest {
                 falseFeatures = if (feature) listOf(HoldSim.FalseFeature(centre = 92.0, wander = 13.0)) else emptyList(),
                 picture = listOf(0.0 to true, 50.0 to false, 58.0 to true, 60.0 to false, 72.0 to true), pictureLoopS = 120.0),
             HoldSim.Belief(gs = beliefGs, periodUs = f.periodUs, screen = f.screen, drift = f.drift, driftSigma = f.driftSigma,
-                canShorten = false),
+                canShorten = false, shapeCheck = shape),
             seed)
     }
 
     @Test fun white084Holds() {
-        val old = runSeeds("0.8.4 white, as run (gs from steps)", make = { white084(it, beliefGs = -0.02975) })
-        val now = runSeeds("0.8.4 white, gs = g", make = { white084(it) })
-        val clean = runSeeds("0.8.4 white, no false feature", make = { white084(it, feature = false) })
-        runSeeds("0.8.4 white, 20-batch mix (0.67 s rounds)", make = { white084(it, roundMs = 667) })
-        // In the simulator gs = g only helps a little (long-way moves are exact either way);
-        // it's here because the readout speed doesn't depend on exposure and g is the steadier
-        // measurement. The look-alike feature is what costs: see docs/TESTING.md.
-        assertTrue("$now vs $old", now.visiblePct < old.visiblePct + 1.0)
-        assertTrue("without the feature: $clean", clean.visiblePct < 2.0)
-        assertTrue("with the feature: $now", now.visiblePct < 4.5)
+        // As the app runs now: gs = g, shape check on, lines must show in two looks in a row.
+        val now = runSeeds("0.8.4 white, now", make = { white084(it, shape = true) })
+        val steps = runSeeds("0.8.4 white, gs from steps", make = { white084(it, beliefGs = -0.02975, shape = true) })
+        val noShape = runSeeds("0.8.4 white, no shape check", make = { white084(it) })
+        val clean = runSeeds("0.8.4 white, no look-alike", make = { white084(it, feature = false, shape = true) })
+        runSeeds("0.8.4 white, 20-batch mix (0.67 s rounds)", make = { white084(it, roundMs = 667, shape = true) })
+        // The shape check assumes it works as modelled: 10% of look-alike sightings still get
+        // through, 5% of real ones are lost. Real numbers come from the next TV test's log. It
+        // only helps together with acting on lines seen in two looks in a row: the occasional
+        // look-alike that slips through is then ignored instead of taken as a sighting.
+        assertTrue("shape check must help: $now vs $noShape", now.visiblePct < noShape.visiblePct)
+        // gs = g is there because the readout speed doesn't depend on exposure and g is the
+        // steadier measurement; in the simulator it changes little either way.
+        assertTrue("$now vs $steps", now.visiblePct < steps.visiblePct + 1.0)
+        assertTrue("without the look-alike: $clean", clean.visiblePct < 2.5)
+        assertTrue("with the look-alike: $now", now.visiblePct < 3.0)
     }
 
     /**

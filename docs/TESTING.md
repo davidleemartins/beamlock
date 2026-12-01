@@ -53,7 +53,8 @@ lines show whether they worked.
 - Until the hold first sees the line, it relies on the drift calibration measured, which
   has been off by up to 2 px/s. If the picture is busy when the line drifts back in, it
   can show for 10–20 s.
-- A line-like feature that wanders (glare, a bezel reflection, moving as focus changes the framing) still costs: in HoldSim 1.5% visible without one, 3.7% with one near the edge the line comes in from.
+- A line-like feature that wanders (glare, a bezel reflection, moving as focus changes the framing) still costs, even with the shape check: in HoldSim 1.9% visible without one, 2.6% with one near the edge the line comes in from. The shape check's real hit rates are unknown until a TV test.
+- Scenario results vary a lot between random seeds; compare options over 24+ seeds (HoldVariantsTest prints a table).
 - Glare at the screen's very edge looks like the line, so a line passing through it isn't
   noticed for a few seconds.
 - A camera that capped frames at +1 ms (not the Fairphone: +2 ms applied in full in the
