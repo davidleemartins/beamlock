@@ -86,21 +86,23 @@ class Holder(
     var gs: Double,
     /** The CRT's period as the camera sees it, µs: a whole period moves the sliver a whole cycle. */
     private val periodUs: Double,
-    /** Whether shortening frames moves the sliver as expected (tested during calibration). */
-    private val canShorten: Boolean,
+    /** How much a frame can be shortened, µs, as measured during calibration; 0 = not at all. */
+    private val shortenUs: Double,
     /** Act only on lines seen in two looks in a row. */
     private val needSteady: Boolean = true,
+    /**
+     * Probe busy pictures this often (nudge the line and look for what moved). Off by default:
+     * in every TV log the probes found look-alikes, not the sliver ("didn't confirm" every
+     * 8 s in the 0.8.10 test), and each one moved the line 50 px that then had to be
+     * corrected, often the long way round, past the screen.
+     */
+    private val probeEveryMs: Long = Long.MAX_VALUE,
 ) {
+    private val canShorten = shortenUs > 0
+    private val maxShortenUs = SyncEngine.MAX_BATCHES * 2 * shortenUs
     private var lastVerify = 0L
     private var lastSeen: List<Double> = emptyList()
 
-    companion object {
-        /**
-         * How long a busy picture goes before probing. Was 20 s; in HoldSim, a line that drifts
-         * in during a 14 s stretch of game graphics went unnoticed until the next plain picture.
-         */
-        const val PROBE_EVERY_MS = 8_000L
-    }
 
     private fun static(x: Double) = marks.isStatic(x, io.now())
 
@@ -108,7 +110,7 @@ class Holder(
     fun shiftFor(movePx: Double): Double {
         val direct = movePx / gs
         if (direct >= 0) return direct
-        if (canShorten && -direct <= SyncEngine.MAX_SHORTEN_US) return direct
+        if (canShorten && -direct <= maxShortenUs) return direct
         return PhaseTracker.floorMod(direct, periodUs)
     }
 
@@ -178,7 +180,7 @@ class Holder(
             scanStep(pt, last)
             val manual = io.takeManualUs()
             if (manual != 0.0) {
-                val s = if (manual < 0 && canShorten && -manual <= SyncEngine.MAX_SHORTEN_US) manual else PhaseTracker.floorMod(manual, periodUs)
+                val s = if (manual < 0 && canShorten && -manual <= maxShortenUs) manual else PhaseTracker.floorMod(manual, periodUs)
                 io.shift(s)
                 pt.moved(gs * manual)
             }
@@ -186,7 +188,7 @@ class Holder(
             val seen = raw.filterNot { static(it) }
             scanStep(pt, last)
             io.bandVisible(seen.isNotEmpty())
-            if (busy && io.now() - lastInfo > PROBE_EVERY_MS) {
+            if (busy && probeEveryMs < Long.MAX_VALUE && io.now() - lastInfo > probeEveryMs) {
                 // Busy picture: no direct view of the line. Every few seconds, nudge it slightly
                 // and look for what moved, so the tracker isn't flying blind.
                 lastInfo = io.now()

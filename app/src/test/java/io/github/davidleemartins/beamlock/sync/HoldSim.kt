@@ -30,11 +30,13 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val periodUs: Double = 16648.3,
         val startPos: Double,                // where the sliver really is when the hold starts
         val drift: Double,                   // px/s at the start
-        val driftWalk: Double = 0.02,        // px/s per sqrt(s)
+        /** px/s per sqrt(s). A guess, and pessimistic for two crystal clocks (0.5 px/s over 10 min is ~15 ppm); not yet measured. */
+        val driftWalk: Double = 0.02,
         val roundMs: Long = 2000,            // repeating burst round
         val batchMs: Double = 33.3,
         val maxExtendUsPerFrame: Double = Double.POSITIVE_INFINITY,
-        val shortenWorks: Boolean = true,
+        /** How far a frame can really be shortened per frame, µs (0 = not at all). */
+        val shortenCapUs: Double = 1000.0,
         val screen: IntRange,
         val region: IntRange,
         val statics: List<Double> = emptyList(),
@@ -42,7 +44,8 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val picture: List<Pair<Double, Boolean>> = listOf(0.0 to true),
         val pictureLoopS: Double = Double.POSITIVE_INFINITY,
         val sightNoisePx: Double = 1.5,
-        val probeFalseRate: Double = 0.15,
+        /** 0.8: in the 0.8.4 and 0.8.10 TV logs nearly every probe "saw something" that a second probe didn't confirm. */
+        val probeFalseRate: Double = 0.8,
         val missRate: Double = 0.05,          // a plain-picture look that misses the line anyway
         /** Features that look like lines, don't move with nudges, wander (e.g. with focus) and come and go. */
         val falseFeatures: List<FalseFeature> = emptyList(),
@@ -62,7 +65,10 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val screen: IntRange,
         val drift: Double,
         val driftSigma: Double,
-        val canShorten: Boolean,
+        /** Shortening the app will use, µs a frame (0 = off), as calibration measured it. */
+        val shortenUs: Double,
+        /** Holder's probe interval (off by default, as in the app). */
+        val probeEveryMs: Long = Long.MAX_VALUE,
         val staticMarks: List<Double> = emptyList(),
         /** The app's look-alike check (LineShape) is on. */
         val shapeCheck: Boolean = false,
@@ -129,14 +135,14 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
 
     /** The camera: a shift lands at the next round, batch by batch. */
     private fun cameraShift(us: Double) {
-        val (n, perFrameNs) = SyncEngine.burstPlan(us) ?: return
+        val (n, perFrameNs) = SyncEngine.burstPlan(us, if (belief.shortenUs > 0) belief.shortenUs else SyncEngine.SHORTEN_US) ?: return
         shifts++
         if (us > belief.periodUs / 2) longWayShifts++
         val sinceRound = (clock + roundPhase) % truth.roundMs
         advance(truth.roundMs - sinceRound)
         var perFrameUs = perFrameNs / 1000.0
         if (perFrameUs > truth.maxExtendUsPerFrame) perFrameUs = truth.maxExtendUsPerFrame
-        if (perFrameUs < 0 && !truth.shortenWorks) perFrameUs = 0.0
+        if (perFrameUs < -truth.shortenCapUs) perFrameUs = -truth.shortenCapUs
         repeat(n) {
             pos += truth.gs * 2 * perFrameUs
             // The batch's frames show the line where it now is.
@@ -211,7 +217,7 @@ class HoldSim(val truth: Truth, val belief: Belief, seed: Int = 1) {
         val hidden = beliefCycle - (belief.screen.last - belief.screen.first)
         val pt = PhaseTracker(beliefCycle, belief.screen.first.toDouble(), belief.screen.last.toDouble(),
             belief.screen.last + hidden / 2, belief.drift, belief.driftSigma)
-        val h = Holder(ioOverride ?: io, marks, belief.screen, belief.gs, belief.periodUs, belief.canShorten, belief.needSteady)
+        val h = Holder(ioOverride ?: io, marks, belief.screen, belief.gs, belief.periodUs, belief.shortenUs, belief.needSteady, belief.probeEveryMs)
         try { runBlocking { h.hold(pt) } } catch (_: Done) {}
         if (printLog) log.forEach(::println)
         return Result(name, seconds, 100 * visibleMs / (seconds * 1000), episodes, longestEpisodeMs / 1000, shifts, longWayShifts)

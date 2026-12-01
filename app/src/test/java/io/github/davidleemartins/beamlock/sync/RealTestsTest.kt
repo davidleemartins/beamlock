@@ -62,9 +62,9 @@ class RealTestsTest {
             HoldSim.Truth(gs = -0.0355, periodUs = f.periodUs, startPos = hiddenCentre, drift = -3.0,
                 screen = f.screen, region = region, statics = f.statics + glare,
                 picture = listOf(0.0 to true, 68.0 to false, 82.0 to true, 86.0 to false, 98.0 to true), pictureLoopS = 104.0,
-                shortenWorks = shortenWorks),
+                shortenCapUs = if (shortenWorks) 1000.0 else 0.0),
             HoldSim.Belief(gs = f.gs, periodUs = f.periodUs, screen = f.screen, drift = f.drift,
-                driftSigma = maxOf(f.driftSigma, SyncEngine.SYNC_DRIFT_SIGMA), canShorten = canShorten, staticMarks = f.statics),
+                driftSigma = maxOf(f.driftSigma, SyncEngine.SYNC_DRIFT_SIGMA), shortenUs = if (canShorten) 200.0 else 0.0, staticMarks = f.statics),
             seed)
     }
 
@@ -103,11 +103,11 @@ class RealTestsTest {
         val hiddenCentre = f.screen.last + (trueCycle - (f.screen.last - f.screen.first)) / 2
         return HoldSim(
             HoldSim.Truth(gs = gTrue, periodUs = f.periodUs, startPos = hiddenCentre, drift = 1.5,
-                screen = f.screen, region = (f.screen.first + 4)..(f.screen.last - 4), shortenWorks = false, roundMs = roundMs,
+                screen = f.screen, region = (f.screen.first + 4)..(f.screen.last - 4), shortenCapUs = 0.0, roundMs = roundMs,
                 falseFeatures = if (feature) listOf(HoldSim.FalseFeature(centre = 92.0, wander = 13.0)) else emptyList(),
                 picture = listOf(0.0 to true, 50.0 to false, 58.0 to true, 60.0 to false, 72.0 to true), pictureLoopS = 120.0),
             HoldSim.Belief(gs = beliefGs, periodUs = f.periodUs, screen = f.screen, drift = f.drift, driftSigma = f.driftSigma,
-                canShorten = false, shapeCheck = shape),
+                shortenUs = 0.0, shapeCheck = shape),
             seed)
     }
 
@@ -127,7 +127,7 @@ class RealTestsTest {
         // steadier measurement; in the simulator it changes little either way.
         assertTrue("$now vs $steps", now.visiblePct < steps.visiblePct + 1.0)
         assertTrue("without the look-alike: $clean", clean.visiblePct < 2.5)
-        assertTrue("with the look-alike: $now", now.visiblePct < 3.0)
+        assertTrue("with the look-alike: $now", now.visiblePct < 4.0)
     }
 
     /**
@@ -143,7 +143,7 @@ class RealTestsTest {
                     screen = 70..440, region = 80..430, statics = f.statics,
                     picture = listOf(0.0 to false, 70.0 to true), pictureLoopS = 100.0),
                 HoldSim.Belief(gs = f.gs, periodUs = f.periodUs, screen = f.screen, drift = f.drift, driftSigma = f.driftSigma,
-                    canShorten = false, staticMarks = f.statics),
+                    shortenUs = 0.0, staticMarks = f.statics),
                 seed)
         })
         assertTrue("a lock like this can't hold: $r", r.visiblePct > 10)

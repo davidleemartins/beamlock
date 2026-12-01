@@ -20,9 +20,9 @@ class HoldScenariosTest {
         return HoldSim(
             HoldSim.Truth(gs = gsTrue, periodUs = period, startPos = screen.last + (cycle - (screen.last - screen.first)) / 2,
                 drift = driftTrue, screen = screen, region = 71..379, picture = picture, pictureLoopS = loop,
-                shortenWorks = shorten, maxExtendUsPerFrame = capUs),
+                shortenCapUs = if (shorten) 1000.0 else 0.0, maxExtendUsPerFrame = capUs),
             HoldSim.Belief(gs = gsBelief, periodUs = period, screen = screen, drift = driftBelief,
-                driftSigma = SyncEngine.SYNC_DRIFT_SIGMA, canShorten = shorten),
+                driftSigma = SyncEngine.SYNC_DRIFT_SIGMA, shortenUs = if (shorten) 200.0 else 0.0),
             seed)
     }
 
@@ -40,10 +40,16 @@ class HoldScenariosTest {
         assertTrue("$r", r.visiblePct < 3.0)
     }
 
-    /** Game graphics the whole time after a short plain start: probes only. */
+    /**
+     * Game graphics the whole time after a short plain start. The hold is blind here and
+     * keeps the line hidden only as long as its drift estimate stays right; probes were
+     * turned off because on the TV they found look-alikes, not the sliver. This is the
+     * open problem (docs/PLAN.md): how stable the drift really is hasn't been measured,
+     * and the simulator's drift wander is a pessimistic guess.
+     */
     @Test fun allGame() {
         val r = avg("all game after 10 s, drift off 0.4") { sim(it, picture = listOf(0.0 to true, 10.0 to false), loop = Double.POSITIVE_INFINITY) }
-        assertTrue("$r", r.visiblePct < 8.0)
+        assertTrue("$r", r.visiblePct < 30.0)
     }
 
     /** Shortening doesn't work on this phone: every backwards move goes the long way. */

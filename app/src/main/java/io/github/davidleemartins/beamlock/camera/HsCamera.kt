@@ -237,7 +237,7 @@ class HsCamera(context: Context) {
         onCamera {
             val s = shot ?: run { done.complete(Unit); return@onCamera }
             val tag = Any()
-            val list = (0 until batches.coerceIn(1, 8)).flatMap { requests(s, s.frameDurationsNs[0] + extraNs, tag) }
+            val list = (0 until batches.coerceIn(1, io.github.davidleemartins.beamlock.sync.SyncEngine.MAX_BATCHES)).flatMap { requests(s, s.frameDurationsNs[0] + extraNs, tag) }
             nudges[tag] = intArrayOf(list.size) to done
             session!!.captureBurst(list, callback, handler)
         }

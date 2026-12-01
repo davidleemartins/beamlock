@@ -131,3 +131,11 @@ Six attempts on white, all failed at the sync-sensitivity steps (0.8.4 had passe
 - Calibration went well (3 good steps, shape offsets +4.2 / -1.5 px measured, drift +0.30 px/s).
 - The hide's check of the sliver looked through the shape check, which threw the sliver out, so the check came back "inconclusive"; the hide then dropped the line and said "hidden". The hold's shape check went on rejecting it (532 sightings in 30 s), so the app showed "Band hidden" with the line across the middle.
 - 0.8.10: the shape check only runs while holding; an unreadable side strip (too busy) can't reject a line; if it rejects over 85% of 60+ sightings in 10 s it turns itself off and says so. The hide only says "hidden" when no line is left, and retries (then fails) on an inconclusive check. Why the check rejected this sliver is still unknown; the new 30 s log line splits kept / rejected / unreadable.
+
+## 0.8.10 test: white fine, game pictures unusable (Dec 1)
+
+- Two locks on white (NES, then Genesis 59.92 Hz) went through and hid the line. The shape check couldn't follow the sliver to the side strips either time and stayed off.
+- Over game graphics: every 8 s a probe pair "saw something" a second probe didn't confirm (look-alikes, not the sliver), moved the line 50 px, and a correction followed, usually the long way round (~15 ms, 4 batches): the line crossed the screen in jumps each time. Shortening was "not used".
+- Every shorten test so far moved the sliver 36–52% of the way asked (190 µs a frame): shortening works, by ~70–100 µs a frame.
+- 0.8.11: shortening uses 80% of what the test measured, in bursts of up to 16 batches (~70 px back on this setup), so most backwards corrections go the short way; probes are off. HoldSim's probe false rate is now 0.8, as seen.
+- Open problem: over game graphics the hold is blind and relies on the drift estimate alone. How stable the drift is over minutes hasn't been measured (HoldSim's drift wander is a guess). Next: a 10-minute hold on white, logging every sighting, to measure it.

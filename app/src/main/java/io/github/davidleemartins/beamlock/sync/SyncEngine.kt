@@ -136,18 +136,21 @@ class SyncEngine(
          */
         const val SYNC_DRIFT_SIGMA = 0.6
         /** Shortening per frame: frames are ~300 µs longer than the exposure. */
+        /** Shortening per frame asked for in the calibration test (frames are ~300 µs longer than the exposure). */
         const val SHORTEN_US = 200.0
+        /** Most batches in one burst (2 frames each, ~33 ms). */
+        const val MAX_BATCHES = 16
         /** Largest backwards move done by shortening (8 batches); beyond it, go the long way. */
-        const val MAX_SHORTEN_US = 8 * 2 * SHORTEN_US
 
         /**
          * How a phase shift is sent: (batches, ns per frame). One nudge stretches (or
          * shrinks) both frames of each 2-frame batch; null if there's nothing to do.
          */
-        fun burstPlan(phaseShiftUs: Double): Pair<Int, Long>? {
+        fun burstPlan(phaseShiftUs: Double, shortenUs: Double = SHORTEN_US): Pair<Int, Long>? {
             if (abs(phaseShiftUs) < 1.0) return null
-            val perBatchMax = if (phaseShiftUs > 0) MAX_NUDGE_US else 2 * SHORTEN_US
-            val n = ceil(abs(phaseShiftUs) / perBatchMax).toInt().coerceIn(1, 8)
+            if (phaseShiftUs < 0 && shortenUs <= 0) return null
+            val perBatchMax = if (phaseShiftUs > 0) MAX_NUDGE_US else 2 * shortenUs
+            val n = ceil(abs(phaseShiftUs) / perBatchMax).toInt().coerceIn(1, MAX_BATCHES)
             val perFrame = (phaseShiftUs * 1000 / (2 * n)).roundToLong()
             return if (perFrame == 0L) null else n to perFrame
         }
@@ -272,17 +275,24 @@ class SyncEngine(
     /**
      * Shift the band's phase by [phaseShiftUs]. Positive lengthens frames (always works);
      * negative shortens them, which only fits in the ~300 µs between frame and exposure,
-     * so it's spread over several batches and only used once [canShorten] was confirmed.
+     * so it's spread over several batches, sized by what calibration measured ([shortenUs]).
      * Either way it all goes in one burst: the 0.8.1/0.8.2 builds sent big moves as
      * separate nudges, which landed ~2 s apart and walked the line across the screen.
      */
     private suspend fun nudgeUs(phaseShiftUs: Double) {
-        val (n, perFrame) = burstPlan(phaseShiftUs) ?: return
+        val (n, perFrame) = burstPlan(phaseShiftUs, if (shortenUs > 0) shortenUs else SHORTEN_US) ?: return
         try { camera.nudge(perFrame, n) } catch (e: Exception) { Log.w(log, "nudge", e) }
     }
 
     /** Whether shortening frames was seen to move the sliver as expected (see measureSyncSensitivity). */
-    private var canShorten = false
+    /**
+     * How much a frame can really be shortened, µs (0 = not at all), measured during
+     * calibration. Asking for 190 µs moved the sliver 36-52% as far as expected in all four
+     * tests that ran the check: the camera keeps a frame some way longer than its exposure.
+     * So shortening works, just only by ~70-100 µs a frame; 0.8.10 and earlier treated that
+     * as "doesn't work" and sent every backwards move the long way round, past the screen.
+     */
+    private var shortenUs = 0.0
 
 
     private fun now() = SystemClock.uptimeMillis()
@@ -392,7 +402,7 @@ class SyncEngine(
         override fun bandVisible(visible: Boolean) = _status.update { it.copy(bandVisible = visible) }
     }
 
-    private fun holder() = Holder(io, marks, screen!!, gs, (_status.value.periodNs ?: t) / 1000.0, canShorten)
+    private fun holder() = Holder(io, marks, screen!!, gs, (_status.value.periodNs ?: t) / 1000.0, shortenUs)
 
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
@@ -593,16 +603,24 @@ class SyncEngine(
         // Can we move the sliver backwards by shortening frames? Then hold corrections go
         // the short way instead of a whole cycle round. Test it on the sliver we just followed.
         val from = x
-        canShorten = false
+        shortenUs = 0.0
         if (from != null) {
+            val plan = burstPlan(-stepUs)!!
+            val askedUs = -plan.second / 1000.0
+            val t0 = now()
             nudgeUs(-stepUs)
             delay(200)
             val after = lines(500).filterNot { isStatic(it) }
-            val expect = from - gs * stepUs
-            val hit = after.minByOrNull { abs(it - expect) }
-            canShorten = hit != null && abs(hit - expect) < abs(gs * stepUs) * 0.35
-            say("shorten test: sliver %.1f, expected %.1f, saw %s; shortening %s".format(
-                from, expect, hit?.let { "%.1f".format(it) } ?: "nothing", if (canShorten) "works" else "not used"))
+            val driftPx = holdDrift * (now() - t0) / 1000.0
+            val want = -gs * stepUs
+            // The sliver moves the expected way, but maybe only part of the way.
+            val hit = after.filter { val m = it - from - driftPx; m * want > 0 && abs(m) <= abs(want) + 8 }
+                .maxByOrNull { abs(it - from) }
+            val fraction = hit?.let { (it - from - driftPx) / want } ?: 0.0
+            if (fraction >= 0.2) shortenUs = (0.8 * fraction.coerceAtMost(1.0) * askedUs).coerceAtLeast(20.0)
+            say("shorten test: asked %.0f us a frame, sliver %.1f moved %s of the expected %+.1f px; %s".format(
+                askedUs, from, hit?.let { "%.0f%%".format(100 * fraction) } ?: "none", want,
+                if (shortenUs > 0) "shortening by up to %.0f us a frame".format(shortenUs) else "shortening not used"))
         }
         return true
     }
@@ -761,7 +779,7 @@ class SyncEngine(
         tracker = pt
         lookRegion = (scr.first + 4)..(scr.last - 4)
         shapeFilter = shape?.let { ShapeFilter(it) }
-        say("hold: tracker cycle %.0f px, screen %d..%d, drift %+.2f ±%.2f px/s, gs %.5f, shortening %s".format(cycle, scr.first, scr.last, holdDrift, driftKnown, gs, if (canShorten) "on" else "off"))
+        say("hold: tracker cycle %.0f px, screen %d..%d, drift %+.2f ±%.2f px/s, gs %.5f, shortening %s".format(cycle, scr.first, scr.last, holdDrift, driftKnown, gs, if (shortenUs > 0) "%.0f us".format(shortenUs) else "off"))
         holder().hold(pt)
     }
 }
