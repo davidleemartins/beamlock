@@ -91,6 +91,13 @@ its hold also takes corrections from the user, so neither is a dead end.
    is a sighting the app can trust (a glare line can't fake it), so the tracker re-anchors on where the
    line was grabbed and revises the drift. HoldSim gets a simulated user who drags when the line has
    been showing for 2 s, and reports drags per 5 minutes.
+   Approved design (2026-12-01): a card next to the line ("Line showing? Swipe it off the screen") with
+   an animated swipe for the first few times; while swiping, a cyan highlight on the touched line, a
+   dashed arrow to the edge, the edge lit with "Release to hide the line" (green once far enough) and a
+   label by the finger; after release the highlight slides off, status HIDING THE LINE…, a haptic tick
+   when the camera applies it, then "Line hidden · Beamlock learned from your swipe". A tap or short
+   drag shows how to swipe. A "Line showing" button finds and hides the line without a swipe
+   (accessibility). Works before and during recording; the Band position slider setting goes away.
 3. **Lock on any picture.** Use the picture-independent pieces that exist as fallbacks today as the
    main path: band speed from frame-to-frame ratios (BandMotion) for the two-point and mix steps; the
    screen's extent from where the sweep modulates rows over time rather than from brightness; the sliver
