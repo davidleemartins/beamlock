@@ -57,15 +57,19 @@ analysis/         Preview frame access (GPU readback / ImageReader where allowed
 - **Recording pipeline**: camera → recorder surface (MediaCodec input) with timestamps rewritten from
   frame count × calibrated frame length; mic audio via AudioRecord → AAC.
 
-## Where we left off (2026-11-30, alpha 0.7.3)
+## Where we left off (2026-12-01, alpha 0.8.5)
 
 - **Built and working on the Fairphone 6:** Ready-button lock, 60/30 fps, recording with mic audio and
   even timestamps, photos, focus panel (Auto, manual, moiré reduction), touch-and-hold refocus, camera
   check with device report, how-to guide, last-clip thumbnail, volume-key shutter, video quality,
   debug log, accessibility pass. Landscape only.
-- **Main open problem:** the leftover line still shows up now and then in longer recordings, and
-  locking needs a plain bright picture. Next session with the TV starts here:
-  [SYNC-NOTES.md](SYNC-NOTES.md) (phase model from frame timings; flat-field locking on any picture).
+- **Sync (the sync-v2 work, now on main):** a tracker that estimates where the sliver is at all times,
+  one-burst corrections, frame shortening when it works, probes over game graphics, and a lock that
+  fails cleanly rather than holding badly. The hold runs against a simulated CRT and camera in tests,
+  with each TV test replayed there ([TESTING.md](TESTING.md)).
+- **Main open problem:** look-alike lines (glare, bezel reflections that move with focus) get taken for
+  the sliver. Next: check the line's shape (the sliver crosses the whole width). Then a side-by-side
+  test against 0.7.4. History and findings: [SYNC-NOTES.md](SYNC-NOTES.md).
 - **Not yet tested:** PVM and VGA monitor (first rates above ~60 Hz); 2-minute M1 run.
 - **Later / needs other hardware:** refresh-rate detection (M3), a 30 fps mode for phones without
   high-speed video, rotating icons. F-Droid is deliberately far off.

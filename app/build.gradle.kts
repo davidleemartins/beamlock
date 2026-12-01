@@ -13,7 +13,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 26
-        versionName = "0.8.5-sync-v2"
+        versionName = "0.8.5-alpha"
     }
 
     // A fixed, public debug key is committed so builds from any machine (local or
