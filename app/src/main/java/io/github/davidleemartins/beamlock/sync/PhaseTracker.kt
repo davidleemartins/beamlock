@@ -88,8 +88,8 @@ class PhaseTracker(
         // (a move that didn't land as planned), not that the drift changed: the 0.8.1 test
         // turned one 278 px miss into a -10.8 px/s "drift" and then chased it for minutes.
         // Re-anchor the position and leave the drift alone.
-        val gate = 4 * sqrt(ppp + sightingSigma * sightingSigma)
-        if (abs(innov) > maxOf(gate, 60.0)) {
+        val gate = 6 * sqrt(ppp + sightingSigma * sightingSigma)
+        if (abs(innov) > maxOf(gate, 80.0)) {
             pos = wrap(y)
             ppp = sightingSigma * sightingSigma
             ppv = 0.0

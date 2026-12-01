@@ -1,0 +1,35 @@
+Beamlock 0.8.2-sync-v2 on Fairphone Fairphone 6, Android 16
+rate NES / SNES 60.09880065917969 Hz, half rate false
+
+    1.71  camera 0: iso 100..6400, sensor 90 deg, realtime ts true
+    1.72  lock: NES / SNES 60.09880065917969 Hz, half rate false, wait for CRT true
+    5.19  search: Ready tapped (CRT seen: true)
+   10.50  sweep: axis 1 of 467 px, screen 67..383, search 79..371; iso 100
+   16.43  two-point: f0 16639267 ns s0 +18.48, +20us s1 -22.32 px/s; g -0.03395 px/us
+   21.33  steps: fA 16642326 +14.06 px/s, fB 16654326 -12.14 px/s
+   24.98  mix 32/60: drift -0.59 px/s (want sign +1)
+   28.62  mix 31/60: drift -3.62 px/s (want sign +1)
+   32.23  mix 30/60: drift -1.88 px/s (want sign +1)
+   38.32  found the sliver after 2 step(s) of 2792 us
+   44.50  sync sensitivity: -0.03621, -0.03283, -0.03934 px/us from 3 steps of 736 us (g -0.03395)
+   53.33  sync drift: +1.11 px/s over 8.0 s (25 points; half-exposure estimate -1.88)
+   53.33  sync drift: moving the mix 2 step(s) to 31/60 (aiming +0.25 px/s)
+   62.21  sync drift: -1.01 px/s over 7.0 s (22 points; half-exposure estimate +1.11)
+   62.74  sync: iso 100, band cycle 603 px, screen 316 px, hidden zone 287 px
+   75.92  static feature at 79.2 (didn't move with a 414 us test nudge); ignoring it
+   78.56  hide: lines [186.8597691555543], moving 171.9 to target 526.3, nudge 6852 us
+   82.95  hidden
+   82.95  hold: tracker cycle 603 px, screen 67..383, drift -1.01 ±0.15 px/s, gs -0.03621
+   83.07  focus: 3.8248587
+   86.08  record: period 16648326.0 ns, hint 0, audio true
+  113.12  hold: predicted 495.8 ±5.3 px, drift -1.01 ±0.19 px/s, 0 sightings
+  132.76  hold: predicted at 476.0, moving +50.4 px (nudge 15255 us)
+  143.68  hold: predicted 515.4 ±11.9 px, drift -1.01 ±0.22 px/s, 0 sightings
+  146.74  hold: confirmed sliver at 353.5 (innovation -143.8 px), drift now -1.01 ±0.22
+  146.74  hold: predicted at 353.5, moving +173.0 px (nudge 11872 us)
+  168.77  hold: probe saw something at 243.0 but a second probe didn't confirm it; ignoring
+  168.77  hold: predicted at 454.2, moving +72.2 px (nudge 14654 us)
+  176.41  hold: predicted 526.4 ±19.8 px, drift -1.01 ±0.24 px/s, 1 sightings
+  189.00  hold: probe saw something at 89.0 but a second probe didn't confirm it; ignoring
+  189.00  hold: predicted at 456.0, moving +70.4 px (nudge 14703 us)
+  206.62  hold: predicted 508.6 ±25.1 px, drift -1.01 ±0.27 px/s, 1 sightings

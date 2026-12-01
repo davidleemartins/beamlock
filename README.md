@@ -97,6 +97,7 @@ Code layout (`app/src/main/java/io/github/davidleemartins/beamlock/`):
 | `camera/CameraCheck.kt` | Capability checks, live timing test, device report |
 | `sync/SyncEngine.kt` | Calibrate, hide and hold the band |
 | `sync/BandTracker.kt`, `sync/SyncMath.kt` | Band/line detection and the maths behind it (unit-tested) |
+| `sync/Holder.kt`, `sync/PhaseTracker.kt` | Keeping the band hidden; runs against a simulated CRT in tests (see `docs/TESTING.md`) |
 | `Controller.kt`, `Prefs.kt` | Ties camera, encoder and sync together; settings |
 | `ui/` | Compose screens: camera, settings, camera check, guide, onboarding |
 

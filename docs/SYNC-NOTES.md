@@ -93,3 +93,11 @@ the middle 30% of columns, peaks above 24); see the 0.5.x commit messages for fi
 - Clean for ~45 s of recording, then the line drifted in at the top edge (it sat next to a static mark at 79, so the hold ignored it as that feature).
 - The correction (+50 px, sent the long way as a 15.3 ms shift) was split into 4 ms nudges by 0.8.1. **Each separate nudge lands ~2 s apart** (only between rounds of the 60-batch repeating burst), so the line visibly marched across the screen in ~145 px steps for ~6 s.
 - 0.8.3: a shift goes in one burst of up to 8 batches (≤2 ms longer per frame); frames can now also be shortened by up to 200 µs (frames are ~300 µs longer than the sync exposure), tested on the sliver during calibration ("shorten test"); if it works, backward moves up to 3.2 ms go the short way. Tracker re-anchors also widen drift uncertainty.
+
+## Simulator findings (0.8.4)
+
+Built `HoldSim` (see TESTING.md) and replayed the 0.8.2 test. It reproduced it (about 5% visible, the walking line with chunked nudges) and found:
+
+- The drift sigma after calibration (0.15 px/s) was far too confident; the tracker then dismissed the first sighting as a position error. Now 0.6, and the re-anchor gate is 6σ (min 80 px).
+- The hold didn't look in the 12 px next to the screen edge, which is exactly where a drifting line comes back: 5.3% → 1.2% visible when it looks to within 4 px.
+- Probe confirmation ignored the drift between the two probes (each waits for a burst round): real hits were rejected. Now drift-aware, with one retry, and probes every 8 s of busy picture instead of 20.

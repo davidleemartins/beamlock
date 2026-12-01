@@ -64,6 +64,13 @@ class SyncEngine(
     private var axis = 0
     private var region: IntRange? = null      // where to look for lines (slightly inset)
     private var screen: IntRange? = null      // the whole lit screen
+    /**
+     * Where the hold looks for the line: nearly the whole screen. The calibration region is
+     * inset ~12 px (edge glare), but a drifting line first shows up right at the edge, and
+     * HoldSim showed that blind strip costing several seconds of visible line each time it
+     * comes back (5.3% visible vs 1.2%). Glare there gets marked static by Holder.verify.
+     */
+    private var lookRegion: IntRange? = null
     private var gs = 0.0                      // px per µs at the sync exposure (measured on the sliver)
     private var g = 0.0           // px per µs of phase
     private var pattern: List<Long> = emptyList()
@@ -79,10 +86,29 @@ class SyncEngine(
         const val MIX_N = 60
         /** Largest phase shift sent as one nudge (2 ms longer per frame). */
         const val MAX_NUDGE_US = 4000.0
+        /**
+         * Honest 1-sigma of the 8 s sync drift measurement, px/s. It was 0.15, but in the
+         * 0.8.2 test two measurements a mix change apart disagreed by over 1 px/s with what
+         * the change should have done, and the real drift (from the clip) was 2 px/s off.
+         * Too much confidence made the tracker ignore the evidence (RealTestsTest).
+         */
+        const val SYNC_DRIFT_SIGMA = 0.6
         /** Shortening per frame: frames are ~300 µs longer than the exposure. */
         const val SHORTEN_US = 200.0
         /** Largest backwards move done by shortening (8 batches); beyond it, go the long way. */
         const val MAX_SHORTEN_US = 8 * 2 * SHORTEN_US
+
+        /**
+         * How a phase shift is sent: (batches, ns per frame). One nudge stretches (or
+         * shrinks) both frames of each 2-frame batch; null if there's nothing to do.
+         */
+        fun burstPlan(phaseShiftUs: Double): Pair<Int, Long>? {
+            if (abs(phaseShiftUs) < 1.0) return null
+            val perBatchMax = if (phaseShiftUs > 0) MAX_NUDGE_US else 2 * SHORTEN_US
+            val n = ceil(abs(phaseShiftUs) / perBatchMax).toInt().coerceIn(1, 8)
+            val perFrame = (phaseShiftUs * 1000 / (2 * n)).roundToLong()
+            return if (perFrame == 0L) null else n to perFrame
+        }
     }
     @Volatile private var pendingManualUs = 0.0
     private var focus: Float? = null
@@ -209,25 +235,13 @@ class SyncEngine(
      * separate nudges, which landed ~2 s apart and walked the line across the screen.
      */
     private suspend fun nudgeUs(phaseShiftUs: Double) {
-        if (abs(phaseShiftUs) < 1.0) return
-        val perBatchMax = if (phaseShiftUs > 0) MAX_NUDGE_US else 2 * SHORTEN_US
-        val n = ceil(abs(phaseShiftUs) / perBatchMax).toInt().coerceIn(1, 8)
-        // One nudge stretches (or shrinks) both frames of each 2-frame batch.
-        val perFrame = (phaseShiftUs * 1000 / (2 * n)).roundToLong()
-        if (perFrame == 0L) return
+        val (n, perFrame) = burstPlan(phaseShiftUs) ?: return
         try { camera.nudge(perFrame, n) } catch (e: Exception) { Log.w(log, "nudge", e) }
     }
 
     /** Whether shortening frames was seen to move the sliver as expected (see measureSyncSensitivity). */
     private var canShorten = false
 
-    /** Phase shift (µs) that moves the sliver by [movePx]: the short way if possible, else lengthen the long way round. */
-    private fun shiftFor(movePx: Double, periodUs: Double): Double {
-        val direct = movePx / gs
-        if (direct >= 0) return direct
-        if (canShorten && -direct <= MAX_SHORTEN_US) return direct
-        return PhaseTracker.floorMod(direct, periodUs)
-    }
 
     private fun now() = SystemClock.uptimeMillis()
 
@@ -294,20 +308,40 @@ class SyncEngine(
      * Over a busy picture: move the sliver a known ~25 px and see what changed.
      * Returns its new position, or NaN if it didn't show (most likely hidden).
      */
-    private suspend fun probeSliver(): Double {
-        val before = meanChannels(300) ?: return Double.NaN
-        val us = (25.0 / abs(gs)).coerceIn(150.0, 2000.0)
-        nudgeUs(us)
-        delay(150)
-        val after = meanChannels(300) ?: return Double.NaN
-        tracker?.moved(gs * us)
-        return BandMotion.locateByNudge(before, after, region!!, gs * us)
+    /** The real camera behind [Holder]. */
+    private val io = object : HoldIo {
+        override fun now() = this@SyncEngine.now()
+        override suspend fun sleep(ms: Long) = delay(ms)
+        override suspend fun shift(us: Double) = nudgeUs(us)
+        override suspend fun look(ms: Long): Pair<List<Double>, Boolean> {
+            val perFrame = ArrayList<List<Double>>()
+            var busy = 0; var total = 0
+            frames(ms) { b ->
+                val (r, gr, bl) = Profiles.channels(b, axis)
+                val sc = BandTracker.scanLines(r, gr, bl, lookRegion ?: region!!)
+                total++; if (sc.busy) busy++
+                perFrame += sc.lines
+            }
+            return BandTracker.clusterLines(perFrame) to (total > 0 && busy * 2 > total)
+        }
+        override suspend fun probe(us: Double, expectedPx: Double): Double {
+            val before = meanChannels(300) ?: return Double.NaN
+            nudgeUs(us)
+            delay(150)
+            val after = meanChannels(300) ?: return Double.NaN
+            return BandMotion.locateByNudge(before, after, region!!, expectedPx)
+        }
+        override fun takeManualUs(): Double { val m = pendingManualUs; pendingManualUs = 0.0; return m }
+        override fun say(msg: String) = this@SyncEngine.say(msg)
+        override fun bandVisible(visible: Boolean) = _status.update { it.copy(bandVisible = visible) }
     }
+
+    private fun holder() = Holder(io, marks, screen!!, gs, (_status.value.periodNs ?: t) / 1000.0, canShorten)
 
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
-        static.clear(); staticAt.clear()
+        marks.clear(); marks.screen = null; lookRegion = null
         focus = null
         val half = (t / 2).roundToLong()
         val f0 = (k * t).roundToLong()
@@ -356,6 +390,7 @@ class SyncEngine(
         region = BandTracker.screenRegion(maxP, 0.04)
             ?: throw Failure("Couldn't find the CRT screen. Show a plain, bright picture (a white or light screen) and get the whole CRT in view.")
         screen = BandTracker.screenRegion(maxP, 0.0)
+        marks.screen = screen
         say("sweep: axis $axis of ${maxP.size} px, screen ${screen}, search ${region}; iso $iso")
 
         // 3. Two-point drift measurement.
@@ -515,7 +550,7 @@ class SyncEngine(
             holdDrift = slope
             _status.update { it.copy(driftPxPerSec = slope) }
             val want = SyncMath.desiredDriftSign(gs)
-            driftKnown = 0.15
+            driftKnown = SYNC_DRIFT_SIGMA
             val perCount = (mixB - mixA) / MIX_N
             val target = want * 0.25
             val steps = if (perCount == 0.0) 0 else ((target - slope) / perCount).roundToInt()
@@ -562,24 +597,10 @@ class SyncEngine(
         return shift
     }
 
-    /** Positions of features that don't move when nudged (screen edge, bezel glare). */
-    private val static = ArrayList<Double>()
-    private val staticAt = ArrayList<Long>()
-
-    /**
-     * Edge features stay ignored; one in the middle of the screen is only ignored for
-     * 30 s, so a mistake can't hide the real sliver for the rest of a recording.
-     */
-    private fun isStatic(x: Double): Boolean {
-        val scr = screen ?: return static.any { abs(it - x) <= 9 }
-        val edge = (scr.last - scr.first) * 0.12
-        return static.indices.any { i ->
-            abs(static[i] - x) <= 9 &&
-                (static[i] < scr.first + edge || static[i] > scr.last - edge || now() - staticAt[i] < 30_000)
-        }
-    }
-
-    private fun addStatic(x: Double) { static += x; staticAt += now() }
+    /** Features that don't move when nudged (screen edge, bezel glare). */
+    private val marks = StaticMarks()
+    private fun isStatic(x: Double) = marks.isStatic(x, now())
+    private fun addStatic(x: Double) = marks.add(x, now())
 
     /** Steady lines over [durationMs], including static ones. */
     private suspend fun allLines(durationMs: Long): List<Double> {
@@ -612,8 +633,7 @@ class SyncEngine(
         var tries = 0
         while (seen.isNotEmpty()) {
             if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
-            lastVerify = 0
-            val from = verify(seen.first())
+            val from = holder().verify(seen.first(), force = true)
             if (from == null) { seen = seen.drop(1).filterNot { isStatic(it) }; continue }
             val shift = hideShiftUs(from)
             say("hide: lines $seen, moving %.1f to target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
@@ -642,55 +662,7 @@ class SyncEngine(
     }
 
     /**
-     * Before a big hiding nudge, check that the line at [x] is really the sliver: a
-     * small nudge (about 15 px) must move it. Edges and glare stay put; those are
-     * marked static. Returns the sliver's new position, or null if it wasn't the sliver.
-     */
-    private var lastVerify = 0L
-
-    private suspend fun verify(x: Double): Double? {
-        // Edges and bezel glare shift a little when the phone moves or focus changes;
-        // treat a line close to a known static feature near the screen's edge as that feature.
-        val scr = screen!!
-        val edge = (scr.last - scr.first) * 0.12
-        if ((x < scr.first + edge || x > scr.last - edge) && static.any { abs(it - x) <= 20 }) return null
-        // Each test nudge shifts the sliver a little; don't let repeated checks add up.
-        if (now() - lastVerify < 3000) return null
-        lastVerify = now()
-        val smallUs = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
-        nudgeUs(smallUs)
-        delay(200)
-        val after = allLines(400)
-        if (after.any { abs(it - x) <= 3 }) {
-            addStatic(x)
-            // Undo the test nudge: a further (period - test) brings the sliver back exactly.
-            if (canShorten) nudgeUs(-smallUs) else nudgeUs(t / 1000.0 - smallUs)
-            say("static feature at %.1f (didn't move with a %.0f us test nudge); ignoring it".format(x, smallUs))
-            return null
-        }
-        val expected = x + gs * smallUs
-        val moved = after.filterNot { isStatic(it) }.minByOrNull { abs(it - expected) }
-        return if (moved != null && abs(moved - expected) <= 10) moved else expected
-    }
-
-    /** Steady lines over [durationMs] (static ones left out), and whether the picture was mostly too busy to tell. */
-    private suspend fun scan(durationMs: Long): Pair<List<Double>, Boolean> {
-        val perFrame = ArrayList<List<Double>>()
-        var busy = 0; var total = 0
-        frames(durationMs) { b ->
-            val (r, gr, bl) = Profiles.channels(b, axis)
-            val sc = BandTracker.scanLines(r, gr, bl, region!!)
-            total++; if (sc.busy) busy++
-            perFrame += sc.lines
-        }
-        return BandTracker.clusterLines(perFrame).filterNot { isStatic(it) } to (total > 0 && busy * 2 > total)
-    }
-
-    /**
-     * Keep the sliver hidden until cancelled. A [PhaseTracker] predicts where the sliver
-     * is from the known drift and every nudge; sightings on plain pictures correct the
-     * position and, over time, the drift. Corrections are planned from the prediction,
-     * so they also happen over busy game graphics where the line can't be seen.
+     * Keep the sliver hidden until cancelled (see [Holder.hold]).
      */
     private suspend fun hold() {
         val scr = screen!!
@@ -699,75 +671,9 @@ class SyncEngine(
         val cycle = abs(gs) * periodUs
         val pt = PhaseTracker(cycle, scr.first.toDouble(), scr.last.toDouble(), hiddenTarget(), holdDrift, driftKnown)
         tracker = pt
-        say("hold: tracker cycle %.0f px, screen %d..%d, drift %+.2f ±%.2f px/s, gs %.5f".format(cycle, scr.first, scr.last, holdDrift, driftKnown, gs))
-        var last = now()
-        var lastLog = now()
-        var lastInfo = now()
-        while (true) {
-            pt.predict((now() - last) / 1000.0); last = now()
-            val manual = pendingManualUs
-            if (manual != 0.0) {
-                pendingManualUs = 0.0
-                val s = if (manual < 0 && canShorten && -manual <= MAX_SHORTEN_US) manual else PhaseTracker.floorMod(manual, periodUs)
-                nudgeUs(s)
-                pt.moved(gs * manual)
-            }
-            val (seen, busy) = scan(400)
-            pt.predict((now() - last) / 1000.0); last = now()
-            _status.update { it.copy(bandVisible = seen.isNotEmpty()) }
-            if (busy && now() - lastInfo > 20_000) {
-                // Busy picture: no direct view of the line. Every 20 s, nudge it slightly and
-                // look for what moved (BandMotion.locateByNudge), so the tracker isn't flying blind.
-                lastInfo = now()
-                val found = probeSliver()
-                pt.predict((now() - last) / 1000.0); last = now()
-                if (found.isFinite()) {
-                    // A changing game picture can fake the pair of changes; only believe a probe
-                    // that a second probe confirms (the sliver must move the same ~25 px again).
-                    val again = probeSliver()
-                    pt.predict((now() - last) / 1000.0); last = now()
-                    val step = gs * (25.0 / abs(gs)).coerceIn(150.0, 2000.0)
-                    if (again.isFinite() && abs(again - (found + step)) <= 6) {
-                        val innov = pt.sighted(again)
-                        say("hold: probe found the sliver at %.1f over a busy picture, confirmed (innovation %+.1f px)".format(again, innov))
-                    } else say("hold: probe saw something at %.1f but a second probe didn't confirm it; ignoring".format(found))
-                } else say("hold: probe found no sliver (hidden); predicted %.1f".format(pt.pos))
-            }
-            if (!busy) {
-                lastInfo = now()
-                if (seen.isEmpty()) pt.notSeen()
-                else {
-                    // Nearest line to where we expect the sliver; far from the prediction, check it moves first.
-                    val cand = seen.minBy { abs(pt.delta(pt.pos, it)) }
-                    if (abs(pt.delta(pt.pos, cand)) <= 30 + 3 * pt.posSigma) {
-                        val innov = pt.sighted(cand)
-                        say("hold: seen at %.1f (innovation %+.1f px), drift now %+.2f ±%.2f".format(cand, innov, pt.drift, pt.driftSigma))
-                    } else {
-                        val small = (15.0 / abs(gs)).coerceIn(150.0, 2000.0)
-                        lastVerify = 0
-                        val moved = verify(cand)
-                        pt.predict((now() - last) / 1000.0); last = now()
-                        if (moved != null) {
-                            pt.moved(gs * small)
-                            val innov = pt.sighted(moved)
-                            say("hold: confirmed sliver at %.1f (innovation %+.1f px), drift now %+.2f ±%.2f".format(moved, innov, pt.drift, pt.driftSigma))
-                        }
-                    }
-                }
-            }
-            val c = pt.correctionPx()
-            if (c != 0.0) {
-                val s = shiftFor(c, periodUs)
-                say("hold: predicted at %.1f, moving %+.1f px (nudge %.0f us)".format(pt.pos, c, s))
-                nudgeUs(s)
-                pt.moved(c, relSigma = 0.1)
-            }
-            if (now() - lastLog > 30_000) {
-                lastLog = now()
-                say("hold: predicted %.1f ±%.1f px, drift %+.2f ±%.2f px/s, %d sightings".format(pt.pos, pt.posSigma, pt.drift, pt.driftSigma, pt.sightings))
-            }
-            delay(150)
-        }
+        lookRegion = (scr.first + 4)..(scr.last - 4)
+        say("hold: tracker cycle %.0f px, screen %d..%d, drift %+.2f ±%.2f px/s, gs %.5f, shortening %s".format(cycle, scr.first, scr.last, holdDrift, driftKnown, gs, if (canShorten) "on" else "off"))
+        holder().hold(pt)
     }
 }
 
