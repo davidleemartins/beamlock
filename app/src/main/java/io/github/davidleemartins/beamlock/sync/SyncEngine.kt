@@ -539,20 +539,31 @@ class SyncEngine(
         val stepUs = (25.0 / abs(g)).coerceIn(200.0, 3000.0)
         val obs = ArrayList<Double>()
         var x = if (c.size == 1) c[0] else null
-        repeat(3) {
+        var lastLook = now()
+        repeat(3) { step ->
             nudgeUs(stepUs)
             delay(200)
             val after = lines(500)
+            // The step waits for a burst round, and the sliver drifts meanwhile (0.8.6 test:
+            // +2.6 px/s cut 25 px steps to 14-20 px). Take out the drift the mix measured.
+            val dt = (now() - lastLook) / 1000.0
+            lastLook = now()
+            val driftPx = holdDrift * dt
             markStatic(c, after, g * stepUs)
             val moving = after.filterNot { isStatic(it) }
             val from = x ?: c.filterNot { isStatic(it) }.singleOrNull()
+            var hit: Double? = null
             if (from != null) {
                 // Pair by where the step should have taken it (±60% of the step).
-                val expect = from + g * stepUs
-                val hit = moving.minByOrNull { abs(it - expect) }?.takeIf { abs(it - expect) < abs(g * stepUs) * 0.6 }
-                if (hit != null) obs += (hit - from) / stepUs
+                val expect = from + g * stepUs + driftPx
+                hit = moving.minByOrNull { abs(it - expect) }?.takeIf { abs(it - expect) < abs(g * stepUs) * 0.6 }
+                if (hit != null) obs += (hit - from - driftPx) / stepUs
                 x = hit
             } else x = moving.singleOrNull()
+            say("sync sensitivity step %d: from %s, lines %s, static %s, drift %+.1f px; %s".format(step + 1,
+                from?.let { "%.1f".format(it) } ?: "?", after.joinToString(prefix = "[", postfix = "]") { "%.1f".format(it) },
+                marks.positions.joinToString(prefix = "[", postfix = "]") { "%.1f".format(it) }, driftPx,
+                hit?.let { "moved %+.1f".format(it - from!!) } ?: "no match"))
             c = after
         }
         say("sync sensitivity: %s px/us from %d steps of %.0f us (g %.5f)".format(obs.joinToString { "%.5f".format(it) }, obs.size, stepUs, g))
@@ -563,7 +574,7 @@ class SyncEngine(
         // whatever the exposure, and g (from two drift speeds over seconds) agreed to ±1%
         // across three TV tests, while these 25 px steps scattered ±15% (0.8.4 test: median
         // 14% low, which made the band cycle 495 px instead of 577 and every wrap-around wrong).
-        if (!(m * g > 0 && abs(m) > abs(g) * 0.6 && abs(m) < abs(g) * 1.6)) {
+        if (!(m * g > 0 && abs(m) > abs(g) * 0.3 && abs(m) < abs(g) * 3)) {
             say("sync sensitivity: steps (median %.5f) don't fit g %.5f".format(m, g)); return false
         }
         gs = g

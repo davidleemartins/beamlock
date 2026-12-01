@@ -31,8 +31,14 @@ class StaticMarks {
     private val xs = ArrayList<Double>()
     private val at = ArrayList<Long>()
     var screen: IntRange? = null
+    /**
+     * Let edge marks follow a wandering feature. Only while holding: during calibration the
+     * sliver is moved on purpose and often starts near an edge, and 0.8.5/0.8.6 (which always
+     * followed) failed to lock at all, a mark next to the sliver swallowing it.
+     */
+    var follow = false
 
-    fun clear() { xs.clear(); at.clear() }
+    fun clear() { xs.clear(); at.clear(); follow = false }
     fun add(x: Double, now: Long) { xs += x; at += now }
     val positions: List<Double> get() = xs
 
@@ -55,7 +61,8 @@ class StaticMarks {
     fun isStatic(x: Double, now: Long): Boolean {
         if (screen == null) return xs.any { abs(it - x) <= 9 }
         for (i in xs.indices) {
-            if (nearEdge(xs[i]) && abs(xs[i] - x) <= EDGE_TOL) { xs[i] = 0.7 * xs[i] + 0.3 * x; return true }
+            if (follow && nearEdge(xs[i]) && abs(xs[i] - x) <= EDGE_TOL) { xs[i] = 0.7 * xs[i] + 0.3 * x; return true }
+            if (!follow && nearEdge(xs[i]) && abs(xs[i] - x) <= 9) return true
             if (abs(xs[i] - x) <= 9 && now - at[i] < 30_000) return true
         }
         return false
@@ -163,6 +170,7 @@ class Holder(
      * happen over busy game graphics where the line can't be seen.
      */
     suspend fun hold(pt: PhaseTracker) {
+        marks.follow = true
         val last = longArrayOf(io.now())
         var lastLog = io.now()
         var lastInfo = io.now()

@@ -41,6 +41,13 @@ simulator didn't predict, the simulator gets fixed first, then the code.
 Each test build's notes list which changes haven't run on hardware yet, and which log
 lines show whether they worked.
 
+## What isn't simulated
+
+Calibration (sweep, two-point, mix, sensitivity steps, hide) runs only on the real camera. A
+change to code that calibration also uses (line finding, static marks, nudges) must be called
+out as untested on hardware even if every simulator scenario passes: 0.8.5 broke locking that
+way (see SYNC-NOTES).
+
 ## Before sharing a sync test build
 
 1. All unit tests pass, including the simulator scenarios.

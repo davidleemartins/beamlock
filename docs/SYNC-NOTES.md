@@ -117,3 +117,11 @@ Built `HoldSim` (see TESTING.md) and replayed the 0.8.2 test. It reproduced it (
 - The hold also acts only on a line seen in two looks in a row. Without that, the shape check made things worse in HoldSim (13% visible): the few look-alikes that slipped through were never marked static and were taken as sightings.
 - HoldSim, 24 seeds (the earlier 8-seed figures were optimistic; e.g. the 0.8.2 case is 2.4%, not 1.2%): 0.8.4 case with its wandering look-alike 4.7% → 2.6% visible; without a look-alike 1.9%. Assumes 10% of look-alike sightings still pass and 5% of real ones are lost.
 - Candidate, not done: a 20-batch mix (0.67 s rounds) looked better with the shape check (1.8%), but HoldSim doesn't model the coarser mix leaving more drift. Model that first.
+
+## 0.8.6 test: no lock at all (Dec 1)
+
+Six attempts on white, all failed at the sync-sensitivity steps (0.8.4 had passed them every time):
+- Attempt 1: 2 steps of -0.026 and -0.018 px/us against g -0.033. The mix left +2.6 px/s of drift, and each step waits for a burst round, so the drift ate into the 25 px steps; 0.8.5's tighter window (0.6–1.6× g) then refused the lock.
+- The others: 0 steps, each right after an edge feature was marked static. 0.8.5 made edge marks match within ±12 px and follow what they matched, always; the sliver found next to the edge got taken for the feature.
+- 0.8.5 and 0.8.6 had only been tried in HoldSim, which covers the hold, not calibration. Both changes touched calibration.
+- 0.8.7: edge marks follow only while holding; the steps subtract the mix's drift over each step's time; the window is back to 0.3–3× g (the number used is g anyway); each step is logged (from, lines, static marks, drift, result).
