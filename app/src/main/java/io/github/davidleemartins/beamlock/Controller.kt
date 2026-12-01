@@ -349,20 +349,14 @@ class Controller(private val context: Context, private val scope: CoroutineScope
         }
     }
 
-    private val logText = StringBuilder()
-    private val t0 = android.os.SystemClock.uptimeMillis()
+    /** Add a line to the diagnostic log (shared from Settings; see [DebugLog]). */
+    fun log(line: String) = DebugLog.log(line)
 
-    /** Add a line to the diagnostic log (kept in memory, shared from Settings). */
-    fun log(line: String) {
-        synchronized(logText) {
-            logText.append("%8.2f  ".format((android.os.SystemClock.uptimeMillis() - t0) / 1000.0)).append(line).append('\n')
-            if (logText.length > 200_000) logText.delete(0, 50_000)
-        }
-    }
-
-    fun logReport(): String = synchronized(logText) {
-        "Beamlock $versionName on ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}\n" +
-            "rate ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}\n\n" + logText
+    fun logReport(): String {
+        val prev = DebugLog.previousSession()
+        return "Beamlock $versionName on ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}\n" +
+            "rate ${prefs.presetName} ${prefs.hz} Hz, half rate ${prefs.halfRate}\n\n" + DebugLog.current() +
+            if (prev.isNotBlank()) "\n--- previous session ---\n$prev" else ""
     }
 
     private fun say(msg: String) = _state.update { it.copy(message = msg) }

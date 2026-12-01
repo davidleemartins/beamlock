@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         }
         prefs = Prefs(this)
         wallpaperColors = prefs.wallpaperColors
+        DebugLog.init(applicationContext)
         controller = Controller(applicationContext, lifecycleScope, prefs)
         hasPermissions = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
