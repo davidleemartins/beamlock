@@ -446,8 +446,8 @@ class SyncEngine(
         // A screen found much smaller than the view means the sweep only saw the bright parts
         // of a picture (0.8.1 on game graphics: 136 of 467 px, then a lock that couldn't hold).
         // Every white-screen lock so far found 316+ px.
-        val scr = screen!!
-        if (scr.last - scr.first < maxP.size * 0.45)
+        val found = screen!!
+        if (found.last - found.first < maxP.size * 0.45)
             throw Failure("Couldn't see the whole CRT screen. Show a plain, bright picture (a white or light screen), not game graphics, and get the whole CRT in view.")
         // The screen's extent the other way, for the side strips of the shape check.
         across = BandTracker.screenRegion(if (axis == 0) mc else mr, 0.0)
