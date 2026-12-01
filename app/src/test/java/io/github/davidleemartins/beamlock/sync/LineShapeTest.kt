@@ -25,4 +25,26 @@ class LineShapeTest {
         val mains = List(8) { 200.0 }
         assertNull(LineShape.measure(mains, mains.map { listOf(204.0) }, mains.map { emptyList() }))
     }
+
+    @Test fun unreadableStripKeepsTheLine() {
+        val f = ShapeFilter(LineShape(0.0, 0.0))
+        assertEquals(listOf(200.0), f.filter(listOf(200.0), emptyList(), true, emptyList(), false, 0))
+    }
+
+    /** 0.8.9: the check rejected the real sliver frame after frame. It must give up. */
+    @Test fun turnsItselfOffWhenItRejectsEverything() {
+        val f = ShapeFilter(LineShape(0.0, 0.0))
+        var t = 0L
+        repeat(ShapeFilter.MIN_SEEN) { f.filter(listOf(231.0), listOf(150.0), false, listOf(300.0), false, t); t += 50 }
+        assertEquals(false, f.enabled)
+        assertEquals(listOf(231.0), f.filter(listOf(231.0), emptyList(), false, emptyList(), false, t))
+    }
+
+    @Test fun staysOnWhenOnlyLookAlikesAreRejected() {
+        val f = ShapeFilter(LineShape(0.0, 0.0))
+        var t = 0L
+        // Sliver at 200 crosses the screen; glare at 92 doesn't.
+        repeat(200) { f.filter(listOf(92.0, 200.0), listOf(200.0), false, listOf(200.0), false, t); t += 50 }
+        assertEquals(true, f.enabled)
+    }
 }

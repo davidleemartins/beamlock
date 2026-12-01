@@ -75,7 +75,8 @@ class SyncEngine(
     private var across: IntRange? = null
     /** Shape check against look-alike lines, once measured on the sliver; null = off. */
     private var shape: LineShape? = null
-    private var shapeRejected = 0
+    /** The shape check as used in the hold; only set while holding (calibration never filters). */
+    private var shapeFilter: ShapeFilter? = null
     private var shapeLogAt = 0L
 
     /** Side strips: 15–35% and 65–85% of the way across the screen. */
@@ -87,9 +88,11 @@ class SyncEngine(
             (a.first + (w * 0.65).toInt())..(a.first + (w * 0.85).toInt())
     }
 
-    private fun stripLines(b: Bitmap, strip: IntRange, reg: IntRange): List<Double> {
+    private fun stripLines(b: Bitmap, strip: IntRange, reg: IntRange): List<Double> = stripScan(b, strip, reg).lines
+
+    private fun stripScan(b: Bitmap, strip: IntRange, reg: IntRange): BandTracker.Scan {
         val (r, g, bl) = Profiles.channels(b, axis, strip)
-        return BandTracker.scanLines(r, g, bl, reg).lines
+        return BandTracker.scanLines(r, g, bl, reg)
     }
 
     /**
@@ -355,24 +358,25 @@ class SyncEngine(
         override suspend fun look(ms: Long): Pair<List<Double>, Boolean> {
             val perFrame = ArrayList<List<Double>>()
             var busy = 0; var total = 0
-            val sh = shape; val st = strips()
+            val sh = shapeFilter; val st = strips()
             frames(ms) { b ->
                 val (r, gr, bl) = Profiles.channels(b, axis)
                 val reg = lookRegion ?: region!!
                 val sc = BandTracker.scanLines(r, gr, bl, reg)
                 total++; if (sc.busy) busy++
                 var lines = sc.lines
-                if (sh != null && st != null && lines.isNotEmpty()) {
-                    val keep = sh.fullWidth(lines, stripLines(b, st.first, reg), stripLines(b, st.second, reg))
-                    shapeRejected += lines.size - keep.size
-                    lines = keep
+                if (sh != null && sh.enabled && st != null && lines.isNotEmpty()) {
+                    val l = stripScan(b, st.first, reg); val rr = stripScan(b, st.second, reg)
+                    val wasOn = sh.enabled
+                    lines = sh.filter(lines, l.lines, l.busy, rr.lines, rr.busy, now())
+                    if (wasOn && !sh.enabled) say("shape: it rejected nearly every line, so it's the check that's wrong here; look-alike check off")
                 }
                 perFrame += lines
             }
-            if (shapeRejected > 0 && now() - shapeLogAt > 30_000) {
+            if (sh != null && sh.enabled && sh.rejected + sh.unreadable > 0 && now() - shapeLogAt > 30_000) {
                 shapeLogAt = now()
-                say("shape: ignored $shapeRejected line sightings that didn't cross the screen")
-                shapeRejected = 0
+                say("shape: last 30 s kept ${sh.kept} line sightings, ignored ${sh.rejected} that didn't cross the screen, ${sh.unreadable} with a side too busy to tell")
+                sh.resetCounts()
             }
             return BandTracker.clusterLines(perFrame) to (total > 0 && busy * 2 > total)
         }
@@ -393,7 +397,7 @@ class SyncEngine(
     private suspend fun calibrate(hz: Double, halfRate: Boolean) {
         t = 1e9 / hz
         k = if (halfRate) 2 else 1
-        marks.clear(); marks.screen = null; lookRegion = null; across = null; shape = null
+        marks.clear(); marks.screen = null; lookRegion = null; across = null; shape = null; shapeFilter = null
         focus = null
         val half = (t / 2).roundToLong()
         val f0 = (k * t).roundToLong()
@@ -713,8 +717,15 @@ class SyncEngine(
         var tries = 0
         while (seen.isNotEmpty()) {
             if (tries++ >= attempts) throw Failure("Couldn't hide the band. Try moving the phone back a little, then Re-lock.")
-            val from = holder().verify(seen.first(), force = true)
-            if (from == null) { seen = seen.drop(1).filterNot { isStatic(it) }; continue }
+            val x = seen.first()
+            val from = holder().verify(x, force = true)
+            if (from == null) {
+                // Static (marked): drop it. Inconclusive (nothing found where it should have
+                // moved): look again; it still counts as a try. 0.8.9 dropped it and said
+                // "hidden" with the line in the middle of the screen.
+                seen = if (isStatic(x)) seen.drop(1).filterNot { isStatic(it) } else lines(800)
+                continue
+            }
             val shift = hideShiftUs(from)
             say("hide: lines $seen, moving %.1f to target %.1f, nudge %.0f us".format(from, hiddenTarget(), shift))
             nudgeUs(shift)
@@ -749,6 +760,7 @@ class SyncEngine(
         val pt = PhaseTracker(cycle, scr.first.toDouble(), scr.last.toDouble(), hiddenTarget(), holdDrift, driftKnown)
         tracker = pt
         lookRegion = (scr.first + 4)..(scr.last - 4)
+        shapeFilter = shape?.let { ShapeFilter(it) }
         say("hold: tracker cycle %.0f px, screen %d..%d, drift %+.2f ±%.2f px/s, gs %.5f, shortening %s".format(cycle, scr.first, scr.last, holdDrift, driftKnown, gs, if (canShorten) "on" else "off"))
         holder().hold(pt)
     }

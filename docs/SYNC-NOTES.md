@@ -125,3 +125,9 @@ Six attempts on white, all failed at the sync-sensitivity steps (0.8.4 had passe
 - The others: 0 steps, each right after an edge feature was marked static. 0.8.5 made edge marks match within ±12 px and follow what they matched, always; the sliver found next to the edge got taken for the feature.
 - 0.8.5 and 0.8.6 had only been tried in HoldSim, which covers the hold, not calibration. Both changes touched calibration.
 - 0.8.7: edge marks follow only while holding; the steps subtract the mix's drift over each step's time; the window is back to 0.3–3× g (the number used is g anyway); each step is logged (from, lines, static marks, drift, result).
+
+## 0.8.9 test: locked, but the line stayed in the middle (Dec 1)
+
+- Calibration went well (3 good steps, shape offsets +4.2 / -1.5 px measured, drift +0.30 px/s).
+- The hide's check of the sliver looked through the shape check, which threw the sliver out, so the check came back "inconclusive"; the hide then dropped the line and said "hidden". The hold's shape check went on rejecting it (532 sightings in 30 s), so the app showed "Band hidden" with the line across the middle.
+- 0.8.10: the shape check only runs while holding; an unreadable side strip (too busy) can't reject a line; if it rejects over 85% of 60+ sightings in 10 s it turns itself off and says so. The hide only says "hidden" when no line is left, and retries (then fails) on an inconclusive check. Why the check rejected this sliver is still unknown; the new 30 s log line splits kept / rejected / unreadable.
