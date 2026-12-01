@@ -167,6 +167,32 @@ object CameraCheck {
             "$distinct distinct reported values for 11 requests 2 µs apart: " + rows.joinToString("; "))
     }
 
+    /**
+     * Research probe: is a big nudge applied in full? Sends one-batch nudges of 1, 2, 4, 6
+     * and 8 ms per frame and measures how much later the following frames arrive.
+     */
+    suspend fun nudgeSizes(camera: HsCamera): Item {
+        val fd = 16_639_000L
+        camera.repeat(HsCamera.Shot(listOf(fd), 8_000_000L, 400.coerceIn(camera.isoRange), awbLock = false))
+        delay(500)
+        val rows = ArrayList<String>()
+        for (extraMs in listOf(1, 2, 4, 6, 8)) {
+            camera.clearTimestamps()
+            delay(300)
+            camera.nudge(extraMs * 1_000_000L)
+            delay(500)
+            val ts = camera.timestampsSnapshot()
+            if (ts.size < 10) { rows += "$extraMs ms: no data"; continue }
+            // Lateness = how much the stretched gaps exceed a normal gap. Expected: 2 × the
+            // per-frame extra, since one nudge stretches both frames of a batch.
+            val gaps = ts.zipWithNext { a, b -> (b - a).toDouble() }.filter { it > 0 }
+            val unit = gaps.sorted()[gaps.size / 2] // a normal gap (per frame or per batch)
+            val late = gaps.filter { it > unit + 200_000 }.sumOf { it - unit } / 1e6
+            rows += "%d ms/frame → %.2f ms later (want %d)".format(extraMs, late, 2 * extraMs)
+        }
+        return Item("Nudge sizes (research)", Result.Pass, rows.joinToString("; "))
+    }
+
     fun reportText(versionName: String, items: List<Item>, dump: String): String = buildString {
         appendLine("Beamlock $versionName camera check")
         appendLine("${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.DISPLAY}")

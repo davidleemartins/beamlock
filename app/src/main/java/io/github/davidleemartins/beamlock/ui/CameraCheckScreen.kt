@@ -69,6 +69,7 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
     var live by remember { mutableStateOf<CameraCheck.Item?>(null) }
     var liveRunning by remember { mutableStateOf(false) }
     var steps by remember { mutableStateOf<CameraCheck.Item?>(null) }
+    var nudges by remember { mutableStateOf<CameraCheck.Item?>(null) }
     var texture by remember { mutableStateOf<SurfaceTexture?>(null) }
     var copied by remember { mutableStateOf(false) }
 
@@ -93,6 +94,7 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
                 cam.open(st, pipe.inputSurface)
                 val timing = CameraCheck.liveTiming(cam)
                 steps = try { CameraCheck.durationSteps(cam) } catch (e: Exception) { null }
+                nudges = try { CameraCheck.nudgeSizes(cam) } catch (e: Exception) { null }
                 timing
             } finally {
                 cam.close()
@@ -104,7 +106,7 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
         liveRunning = false
     }
     val all = items + listOfNotNull(live ?: if (items.isNotEmpty() && !canRunLive)
-        CameraCheck.Item("Frame timing (live)", CameraCheck.Result.Skipped, "Skipped: the checks above have to pass first") else null, steps)
+        CameraCheck.Item("Frame timing (live)", CameraCheck.Result.Skipped, "Skipped: the checks above have to pass first") else null, steps, nudges)
     val done = items.isNotEmpty() && !liveRunning && (live != null || !canRunLive)
     val report = CameraCheck.Report(all, CameraCheck.reportText(controller.versionName, all, dump))
 
@@ -133,7 +135,7 @@ fun CameraCheckScreen(controller: Controller, onDone: () -> Unit) {
             if (liveRunning) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(28.dp))
-                Text("Running a 10-second high-speed camera test…")
+                Text("Running a 15-second high-speed camera test…")
             }
         }
         Column(Modifier.width(320.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {

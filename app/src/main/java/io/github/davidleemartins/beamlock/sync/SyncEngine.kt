@@ -74,7 +74,11 @@ class SyncEngine(
     private var tracker: PhaseTracker? = null
     private var driftKnown = 1.0 // 1-sigma of holdDrift, px/s
 
-    companion object { const val MIX_N = 60 }
+    companion object {
+        const val MIX_N = 60
+        /** Largest phase shift sent as one nudge (2 ms longer per frame). */
+        const val MAX_NUDGE_US = 4000.0
+    }
     @Volatile private var pendingManualUs = 0.0
     private var focus: Float? = null
 
@@ -193,10 +197,18 @@ class SyncEngine(
     }
 
     private suspend fun nudgeUs(phaseShiftUs: Double) {
-        // One nudge stretches both frames of a 2-frame batch.
-        val perFrame = (phaseShiftUs * 1000 / 2).roundToLong()
-        if (perFrame <= 0) return
-        try { camera.nudge(perFrame) } catch (e: Exception) { Log.w(log, "nudge", e) }
+        // One nudge stretches both frames of a 2-frame batch. Big shifts are split into
+        // nudges of at most MAX_NUDGE_US: logs showed large single nudges (8-13 ms) landing
+        // far from where they should, which fits the camera capping how long a high-speed
+        // frame may be (the Camera check now measures this).
+        var left = phaseShiftUs
+        while (left > 1.0) {
+            val step = minOf(left, MAX_NUDGE_US)
+            val perFrame = (step * 1000 / 2).roundToLong()
+            if (perFrame <= 0) return
+            try { camera.nudge(perFrame) } catch (e: Exception) { Log.w(log, "nudge", e); return }
+            left -= step
+        }
     }
 
     private fun now() = SystemClock.uptimeMillis()
@@ -671,8 +683,15 @@ class SyncEngine(
                 val found = probeSliver()
                 pt.predict((now() - last) / 1000.0); last = now()
                 if (found.isFinite()) {
-                    val innov = pt.sighted(found)
-                    say("hold: probe found the sliver at %.1f over a busy picture (innovation %+.1f px)".format(found, innov))
+                    // A changing game picture can fake the pair of changes; only believe a probe
+                    // that a second probe confirms (the sliver must move the same ~25 px again).
+                    val again = probeSliver()
+                    pt.predict((now() - last) / 1000.0); last = now()
+                    val step = gs * (25.0 / abs(gs)).coerceIn(150.0, 2000.0)
+                    if (again.isFinite() && abs(again - (found + step)) <= 6) {
+                        val innov = pt.sighted(again)
+                        say("hold: probe found the sliver at %.1f over a busy picture, confirmed (innovation %+.1f px)".format(again, innov))
+                    } else say("hold: probe saw something at %.1f but a second probe didn't confirm it; ignoring".format(found))
                 } else say("hold: probe found no sliver (hidden); predicted %.1f".format(pt.pos))
             }
             if (!busy) {
